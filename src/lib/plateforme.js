@@ -21,6 +21,13 @@ export const STATUT_DEMANDE = {
   resolue: { label: 'Résolue', tone: 'ok' },
 }
 
+export const STATUT_DEMO = {
+  nouveau: { label: 'Nouveau', tone: 'warn' },
+  contacte: { label: 'Contacté', tone: 'info' },
+  converti: { label: 'Converti', tone: 'ok' },
+  refuse: { label: 'Refusé', tone: 'idle' },
+}
+
 export const STATUT_FACTURE = {
   emise: { label: 'À régler', tone: 'warn' },
   payee: { label: 'Payée', tone: 'ok' },

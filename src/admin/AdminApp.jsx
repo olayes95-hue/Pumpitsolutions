@@ -8,6 +8,7 @@ import { Viewport } from '../ds/pumpit/components/core/Viewport.jsx'
 
 const Overview = lazy(() => import('./Overview.jsx'))
 const Clients = lazy(() => import('./Clients.jsx'))
+const DemoRequests = lazy(() => import('./DemoRequests.jsx'))
 const Inbox = lazy(() => import('./Inbox.jsx'))
 const Reglages = lazy(() => import('./Reglages.jsx'))
 const Stats = lazy(() => import('./Stats.jsx'))
@@ -28,6 +29,7 @@ const NAV = [
   { to: '/admin', end: true, perm: 'supervision', icon: 'activity', label: 'Supervision', court: 'Suivi', el: <Overview /> },
   { to: '/admin/statistiques', perm: 'supervision', icon: 'chart-column', label: 'Statistiques', court: 'Stats', el: <Stats /> },
   { to: '/admin/clients', perm: 'clients', icon: 'users', label: 'Clients', titre: 'Clients et abonnements', court: 'Clients', el: <Clients /> },
+  { to: '/admin/demandes-demo', perm: 'demos', icon: 'calendar-clock', label: 'Demandes de démo', titre: 'Demandes de démo', court: 'Démos', el: <DemoRequests /> },
   { to: '/admin/offres', perm: 'offres', icon: 'package', label: 'Offres', titre: 'Offres et fonctions', court: 'Offres', el: <Offres /> },
   { to: '/admin/comptabilite', perm: 'facturation', icon: 'wallet', label: 'Comptabilité', court: 'Compta', el: <Compta /> },
   { to: '/admin/assistance', perm: 'assistance', icon: 'message-circle', label: 'Assistance', court: 'Aide', el: <Inbox /> },
