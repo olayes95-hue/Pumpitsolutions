@@ -55,6 +55,16 @@ const NUMFIELDS = [
 const STEPPER_FIELDS = ['gaz_stock_3','gaz_stock_6','gaz_stock_12','gaz_stock_38','gaz_vendu_3','gaz_vendu_6','gaz_vendu_12','gaz_vendu_38']
 const THOUSANDS_FIELDS = NUMFIELDS.filter(k => !STEPPER_FIELDS.includes(k))
 const EMPTY = Object.fromEntries([...NUMFIELDS.map(k => [k, '']), ['note', '']])
+// carburant_extra (migration_v183) : {nom: {litres, bon, espece}} tel qu'enregistré en base
+// (chiffres bruts) -> formaté pour l'affichage (séparateurs de milliers), comme THOUSANDS_FIELDS.
+function formatCarburantExtra(stored) {
+  const out = {}
+  for (const [nom, v] of Object.entries(stored || {})) {
+    out[nom] = {}
+    for (const k of ['litres', 'bon', 'espece']) out[nom][k] = v?.[k] != null ? formatThousands(String(v[k])) : ''
+  }
+  return out
+}
 
 // Brouillon local (localStorage), protège contre une saisie perdue au complet — cas réel
 // rencontré : sur mobile, prendre une photo (l'appareil photo natif prend le dessus sur la
@@ -113,6 +123,12 @@ export default function Submit() {
   const [gazPromoTypes, setGazPromoTypes] = useState([])
   const [gazPromoStock, setGazPromoStock] = useState({})
   const [gazPromoVendu, setGazPromoVendu] = useState({})
+  // Types de carburant au-delà d'Essence/Gasoil (Super 95…), associés à au moins une pompe de
+  // CETTE station (station_machines, migration_v182) — un type ajouté au catalogue mais non
+  // assigné ici n'apparaît pas. {nom: {litres, bon, espece}} — même mécanique que lubVendu,
+  // migration_v183.
+  const [carburantExtraTypes, setCarburantExtraTypes] = useState([])
+  const [carburantExtra, setCarburantExtra] = useState({})
   // Demandes d'explication (RH léger, migration_v152) adressées à MOI — l'employé répond
   // directement ici, pas besoin d'un accès admin pour voir/répondre à sa propre demande (RLS).
   const [expenses, setExpenses] = useState([])
@@ -176,6 +192,16 @@ export default function Submit() {
   useEffect(() => { supabase.from('suppliers').select('id,nom,categorie').order('nom').then(({ data }) => setSuppliers(data || [])) }, [])
   useEffect(() => { supabase.from('products').select('nom, unite, conditionnement_nom, conditionnement_qte, prix_vente').eq('categorie', 'lubrifiant').eq('actif', true).order('ordre').then(({ data }) => { if (data && data.length) setLubTypes(data) }) }, [])
   useEffect(() => { if (!has('gaz_promo')) return; supabase.from('products').select('nom, prix_vente').eq('categorie', 'gaz_promo').eq('actif', true).order('ordre').then(({ data }) => setGazPromoTypes(data || [])) }, [])
+  useEffect(() => {
+    if (!stationId) return
+    Promise.all([
+      supabase.from('station_machines').select('produit_id').eq('station_id', stationId),
+      supabase.from('products').select('id, nom, prix_vente').eq('categorie', 'carburant').eq('actif', true).eq('statut', 'valide'),
+    ]).then(([sm, pr]) => {
+      const ids = new Set((sm.data || []).map(x => x.produit_id))
+      setCarburantExtraTypes((pr.data || []).filter(p => ids.has(p.id) && p.nom !== 'Essence' && p.nom !== 'Gasoil'))
+    })
+  }, [stationId])
   useEffect(() => { supabase.from('products').select('nom,prix_vente,consigne_prix').eq('categorie', 'gaz').then(({ data }) => {
     const m = {}, c = {}; (data || []).forEach(p => { m[p.nom] = N(p.prix_vente); c[p.nom] = N(p.consigne_prix) }); setGazPrices(m); setGazConsignePrices(c)
   }) }, [])
@@ -258,6 +284,7 @@ export default function Submit() {
       THOUSANDS_FIELDS.forEach(k => { if (c[k] !== '') c[k] = formatThousands(String(c[k])) })
       setF(c); setLub(r.data.lubrifiant_stock || {}); setLubVendu(r.data.lubrifiant_vendu || {})
       setGazPromoStock(r.data.gaz_promo_stock || {}); setGazPromoVendu(r.data.gaz_promo_vendu || {})
+      setCarburantExtra(formatCarburantExtra(r.data.carburant_extra))
       // La journée est réellement enregistrée en base : le brouillon local n'a plus lieu d'être.
       clearDraft(stationId, d)
       // Valeurs déjà déclarées (espèces) : ne jamais les recalculer silencieusement par-dessus
@@ -274,10 +301,12 @@ export default function Submit() {
       setF({ ...draft.f, ess_pu: draft.f.ess_pu || settings.essence_pv, gas_pu: draft.f.gas_pu || settings.gasoil_pv })
       setLub(draft.lub || {}); setLubVendu(draft.lubVendu || {})
       setGazPromoStock(draft.gazPromoStock || {}); setGazPromoVendu(draft.gazPromoVendu || {})
+      setCarburantExtra(draft.carburantExtra || {})
       setGazEspeceTouched(false); setLubEspeceTouched(false); setGazPromoEspeceTouched(false)
     } else {
       setF({ ...EMPTY, ess_pu: settings.essence_pv, gas_pu: settings.gasoil_pv }); setLub({}); setLubVendu({})
       setGazPromoStock({}); setGazPromoVendu({})
+      setCarburantExtra({})
       setGazEspeceTouched(false); setLubEspeceTouched(false); setGazPromoEspeceTouched(false)
     }
     setLubVenduSplit({}); setLubStockSplit({})
@@ -309,10 +338,10 @@ export default function Submit() {
     // lenteur sur un gros formulaire/mobile bas de gamme ; 600ms ne change rien à la protection
     // (le but est de survivre à un rechargement inattendu, pas à chaque caractère).
     const t = setTimeout(() => {
-      saveDraft(stationId, date, { f, lub, lubVendu, gazPromoStock, gazPromoVendu, expenses: stripFiles(expenses), deposits: stripFiles(deposits), deliveries: stripFiles(deliveries) })
+      saveDraft(stationId, date, { f, lub, lubVendu, gazPromoStock, gazPromoVendu, carburantExtra, expenses: stripFiles(expenses), deposits: stripFiles(deposits), deliveries: stripFiles(deliveries) })
     }, 600)
     return () => clearTimeout(t)
-  }, [f, lub, lubVendu, gazPromoStock, gazPromoVendu, expenses, deposits, deliveries, stationId, date])
+  }, [f, lub, lubVendu, gazPromoStock, gazPromoVendu, carburantExtra, expenses, deposits, deliveries, stationId, date])
 
   // champ compteur avec photo-preuve par pompe — envoyée immédiatement à la sélection (voir handleMeterPhoto)
   // Photo recommandée mais plus bloquante à l'envoi (voir save()) : le gérant doit pouvoir
@@ -464,10 +493,13 @@ export default function Submit() {
   const set = (k, v) => setF(p => ({ ...p, [k]: v }))
   // valeur brute pendant la frappe, reformatée avec séparateurs de milliers à la sortie du champ
   const numProps = (k) => ({ value: f[k], onChange: e => set(k, e.target.value), onBlur: () => set(k, formatThousands(f[k])) })
+  const setExtra = (nom, k, v) => setCarburantExtra(p => ({ ...p, [nom]: { ...p[nom], [k]: v } }))
+  const extraProps = (nom, k) => ({ value: carburantExtra[nom]?.[k] ?? '', onChange: e => setExtra(nom, k, e.target.value), onBlur: () => setExtra(nom, k, formatThousands(carburantExtra[nom]?.[k] ?? '')) })
   // Comme numProps, mais marque le champ "touché" dès la première frappe — pour que le
   // préremplissage (gaz/lubrifiant, voir plus haut) ne vienne plus écraser une correction du gérant.
   const touchedNumProps = (k, setTouched) => ({ value: f[k], onChange: e => { setTouched(true); set(k, e.target.value) }, onBlur: () => set(k, formatThousands(f[k])) })
-  const cashDeclare = N(f.ess_espece)+N(f.gas_espece)+N(f.gaz_espece)+N(f.gaz_promo_espece)+N(f.superette_espece)+N(f.lubrifiant_espece)
+  const extraEspeceTotal = carburantExtraTypes.reduce((s, pr) => s + N(carburantExtra[pr.nom]?.espece), 0)
+  const cashDeclare = N(f.ess_espece)+N(f.gas_espece)+N(f.gaz_espece)+N(f.gaz_promo_espece)+N(f.superette_espece)+N(f.lubrifiant_espece)+extraEspeceTotal
   const totDepense = expenses.reduce((s, e) => s + N(e.montant), 0)
   const totVerse = deposits.reduce((s, d) => s + N(d.montant), 0)
   const totLivr = deliveries.reduce((s, d) => s + N(d.montant), 0)
@@ -477,8 +509,13 @@ export default function Submit() {
   // v_ventes_mensuelles.commission_carburant, pour que cette estimation du jour ne diverge pas
   // de ce qui remontera au Point financier.
   const margeBonEff = current?.marge_bon != null ? N(current.marge_bon) : N(settings.marge_unitaire)
-  const litresBonCalc = (N(settings.essence_pv) > 0 ? N(f.ess_bon) / N(settings.essence_pv) : 0) + (N(settings.gasoil_pv) > 0 ? N(f.gas_bon) / N(settings.gasoil_pv) : 0)
-  const litresEspeceCalc = Math.max((N(f.ess_litres) + N(f.gas_litres)) - litresBonCalc, 0)
+  // Types au-delà d'Essence/Gasoil (migration_v183) : même marge au litre (settings.marge_unitaire)
+  // que le reste du carburant — pas encore de marge dédiée par type, cohérent avec
+  // v_ventes_mensuelles.commission_carburant qui applique le même calcul côté base.
+  const extraLitresTotal = carburantExtraTypes.reduce((s, pr) => s + N(carburantExtra[pr.nom]?.litres), 0)
+  const extraLitresBon = carburantExtraTypes.reduce((s, pr) => s + (N(pr.prix_vente) > 0 ? N(carburantExtra[pr.nom]?.bon) / N(pr.prix_vente) : 0), 0)
+  const litresBonCalc = (N(settings.essence_pv) > 0 ? N(f.ess_bon) / N(settings.essence_pv) : 0) + (N(settings.gasoil_pv) > 0 ? N(f.gas_bon) / N(settings.gasoil_pv) : 0) + extraLitresBon
+  const litresEspeceCalc = Math.max((N(f.ess_litres) + N(f.gas_litres) + extraLitresTotal) - litresBonCalc, 0)
   const marge = litresBonCalc * margeBonEff + litresEspeceCalc * N(settings.marge_unitaire)
   const show = (m) => showAll || moment === m
   // gérant/pompiste/vendeuse : verrouillage aligné sur la règle RLS réelle côté base
@@ -564,7 +601,7 @@ export default function Submit() {
       {activite('gaz') && <MetricTile label="Bouteilles de gaz" value={GAZ.reduce((s, [k]) => s + N(f['gaz_stock_' + k]), 0)} unit="b." />}
     </>)
     if (moment === 'apres-midi' && !showAll) return (<>
-      <MetricTile label="Litres vendus" value={(N(f.ess_litres) + N(f.gas_litres)).toLocaleString('fr-FR')} unit="L" />
+      <MetricTile label="Litres vendus" value={(N(f.ess_litres) + N(f.gas_litres) + extraLitresTotal).toLocaleString('fr-FR')} unit="L" />
       <MetricTile label="Marge carburant estimée" value={fcfa(marge)} status="ok" />
     </>)
     return (<>
@@ -688,8 +725,14 @@ export default function Submit() {
     }
     const sid = stationId
     try {
+      // pu figé à la saisie, comme ess_pu/gas_pu — le prix de vente qui compte reste celui du
+      // catalogue (Produits et prix), jamais retapé ici (voir le même principe sur essence/gasoil).
+      const carburantExtraOut = Object.fromEntries(carburantExtraTypes
+        .filter(pr => N(carburantExtra[pr.nom]?.litres) || N(carburantExtra[pr.nom]?.bon) || N(carburantExtra[pr.nom]?.espece))
+        .map(pr => [pr.nom, { litres: numFR(carburantExtra[pr.nom]?.litres) || 0, bon: numFR(carburantExtra[pr.nom]?.bon) || 0, espece: numFR(carburantExtra[pr.nom]?.espece) || 0, pu: N(pr.prix_vente) }]))
       const payload = { lubrifiant_stock: Object.keys(lub).length ? lub : null, lubrifiant_vendu: Object.keys(lubVendu).length ? lubVendu : null,
-        gaz_promo_stock: Object.keys(gazPromoStock).length ? gazPromoStock : null, gaz_promo_vendu: Object.keys(gazPromoVendu).length ? gazPromoVendu : null }
+        gaz_promo_stock: Object.keys(gazPromoStock).length ? gazPromoStock : null, gaz_promo_vendu: Object.keys(gazPromoVendu).length ? gazPromoVendu : null,
+        carburant_extra: Object.keys(carburantExtraOut).length ? carburantExtraOut : null }
       NUMFIELDS.forEach(k => payload[k] = f[k] === '' ? null : numFR(f[k]))
       payload.note = f.note || null
       // Relevé du matin FIGÉ, distinct de ess_stock/gas_stock (qui continuent de refléter le
@@ -1113,6 +1156,26 @@ export default function Submit() {
               </p>
             )}
           </FormSection>
+          {carburantExtraTypes.map(pr => {
+            const litres = N(carburantExtra[pr.nom]?.litres)
+            const attendu = litres * N(pr.prix_vente)
+            const declare = N(carburantExtra[pr.nom]?.bon) + N(carburantExtra[pr.nom]?.espece)
+            return (
+              <FormSection key={pr.nom} title={`${pr.nom} — ${pr.prix_vente} F/L`} style={{ marginTop: 'var(--sp-4)' }}>
+                <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap' }}>
+                  <Field label="Litres" style={{ flex: '1 1 140px' }}><Input type="text" inputMode="decimal" numeric {...extraProps(pr.nom, 'litres')} /></Field>
+                  <Field label="Vente à bon" style={{ flex: '1 1 140px' }}><Input type="text" inputMode="decimal" numeric {...extraProps(pr.nom, 'bon')} /></Field>
+                </div>
+                <Field label="Vente en espèces" style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...extraProps(pr.nom, 'espece')} /></Field>
+                {attendu > 0 && (
+                  <p style={{ font: '400 13px/1.4 var(--font-ui)', color: Math.abs(attendu - declare) > 1 ? 'var(--state-alarm)' : 'var(--state-ok)', margin: 'var(--sp-2) 0 0' }}>
+                    {Math.round(attendu).toLocaleString('fr-FR')} L × {N(pr.prix_vente)} F = {Math.round(attendu).toLocaleString('fr-FR')} F attendu — bon + espèces = {Math.round(declare).toLocaleString('fr-FR')} F
+                    {Math.abs(attendu - declare) > 1 ? ` (écart ${Math.round(attendu - declare).toLocaleString('fr-FR')} F)` : ' ✓'}
+                  </p>
+                )}
+              </FormSection>
+            )
+          })}
           <AlertBanner tone="ok" title="Marge" style={{ marginTop: 'var(--sp-4)' }}>Marge carburant estimée : <b>{fcfa(marge)}</b> ({settings.marge_unitaire} F/L espèces{current?.marge_bon != null ? `, ${current.marge_bon} F/L à bon` : ''})</AlertBanner>
         </Panel>}
 
