@@ -54,6 +54,7 @@ export default function DemoRequests() {
     { key: 'nom', header: 'Nom', render: d => d.nom },
     { key: 'station', header: 'Station', render: d => d.station },
     { key: 'pays', header: 'Pays', render: d => d.pays || '—' },
+    { key: 'ville', header: 'Ville', render: d => d.ville || '—' },
     { key: 'nb_stations', header: 'Nb. stations', align: 'right', render: d => d.nb_stations || '1' },
     { key: 'statut', header: 'Statut', render: d => <Badge tone={STATUT_DEMO[d.statut]?.tone || 'idle'}>{STATUT_DEMO[d.statut]?.label || d.statut}</Badge> },
     { key: 'actions', header: '', align: 'right', render: d => <Button size="sm" onClick={() => setOuverteId(d.id)}>Ouvrir</Button> },
@@ -76,6 +77,7 @@ export default function DemoRequests() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
             <DrawerRow label="Station" value={ouverte.station} />
             <DrawerRow label="Pays" value={ouverte.pays || '—'} />
+            <DrawerRow label="Ville" value={ouverte.ville || '—'} />
             <DrawerRow label="Nombre de stations" value={ouverte.nb_stations || '1'} />
             <DrawerRow label="E-mail" value={ouverte.email || '—'} />
             <DrawerRow label="Téléphone" value={ouverte.telephone} />
