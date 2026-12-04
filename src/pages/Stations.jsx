@@ -39,6 +39,8 @@ export default function Stations() {
   const [rolePerms, setRolePerms] = useState([])
   const [profileStations, setProfileStations] = useState({})   // {profileId: [stationId,...]}
   const [formules, setFormules] = useState([])   // offres — pour la limite max_utilisateurs_station
+  const [carburantProduits, setCarburantProduits] = useState([])   // products categorie='carburant' — catalogue multi-types (migration_v180)
+  const [machines, setMachines] = useState([])   // station_machines — pompe (numero, côté) -> type de carburant (migration_v182)
   const [expenseCats, setExpenseCats] = useState([])
   const [newExpCat, setNewExpCat] = useState({ key: '', label: '', non_cash: false })
   const [bankLineCats, setBankLineCats] = useState([])
@@ -61,7 +63,7 @@ export default function Stations() {
   const [tab, setTab] = useState(() => TABS[0]?.value || 'stations')
 
   async function load() {
-    const [s, u, st, r, p, rp, ps, ec, fo, bc, em] = await Promise.all([
+    const [s, u, st, r, p, rp, ps, ec, fo, bc, em, cp, sm] = await Promise.all([
       supabase.from('stations').select('*').order('id'),
       // plateforme_role IS NULL : le personnel PumpIT (super_admin compris, même testé "dans" un
       // tenant, et les agents commerciaux/support/comptable) ne doit JAMAIS apparaître dans
@@ -78,10 +80,13 @@ export default function Stations() {
       supabase.from('formules').select('key, label, max_utilisateurs_station'),
       supabase.from('bank_line_categories').select('*').order('ordre'),
       supabase.rpc('equipe_emails'),   // email vit dans auth.users, pas profiles — voir migration_v131
+      supabase.from('products').select('id, nom, actif').eq('categorie', 'carburant').eq('statut', 'valide'),
+      supabase.from('station_machines').select('*'),
     ])
     const emailById = new Map((em.data || []).map(x => [x.id, x.email]))
     setStations(s.data || []); setUsers((u.data || []).map(x => ({ ...x, email: emailById.get(x.id) || '' }))); setSettings(st.data || null)
     setRoles(r.data || []); setPermissions(p.data || []); setRolePerms(rp.data || [])
+    setCarburantProduits(cp.data || []); setMachines(sm.data || [])
     const psm = {}; for (const x of (ps.data || [])) (psm[x.profile_id] = psm[x.profile_id] || []).push(x.station_id)
     setProfileStations(psm)
     setExpenseCats(ec.data || [])
@@ -291,6 +296,19 @@ export default function Stations() {
   }
 
   const upS = (id, k, v) => setStations(p => p.map(s => s.id === id ? { ...s, [k]: v } : s))
+  // Pompes ↔ types de carburant (migration_v182) : enregistrée tout de suite (pas de bouton
+  // "Enregistrer" séparé pour un simple choix dans une liste), contrairement aux autres champs
+  // de cette page qui passent par le brouillon `stations` + sauvegarde groupée.
+  async function upMachine(stationId, numero, cote, produitId) {
+    const { error } = await supabase.from('station_machines').upsert(
+      { station_id: stationId, numero, cote, produit_id: produitId }, { onConflict: 'station_id,numero,cote' })
+    if (error) { setErr(error.message); return }
+    setMachines(p => {
+      const i = p.findIndex(m => m.station_id === stationId && m.numero === numero && m.cote === cote)
+      if (i === -1) return [...p, { station_id: stationId, numero, cote, produit_id: produitId }]
+      const next = [...p]; next[i] = { ...next[i], produit_id: produitId }; return next
+    })
+  }
   const upU = (id, k, v) => setUsers(p => p.map(u => u.id === id ? { ...u, [k]: v } : u))
 
   const stationOptions = [{ value: '', label: '— toutes / aucune —' }, ...stations.map(s => ({ value: s.id, label: s.nom }))]
@@ -388,6 +406,27 @@ export default function Stations() {
                   <Input type="number" numeric min={1} max={10} value={s.nombre_machines ?? 4} onChange={e => upS(s.id, 'nombre_machines', e.target.value)} />
                 </Field>
               </div>
+              {carburantProduits.length > 2 && (() => {
+                const options = carburantProduits.filter(p => p.actif).map(p => ({ value: p.id, label: p.nom }))
+                const nb = Math.min(10, Math.max(1, Number(s.nombre_machines) || 4))
+                const produitDe = (numero, cote) => machines.find(m => m.station_id === s.id && m.numero === numero && m.cote === cote)?.produit_id ?? ''
+                return (
+                  <div>
+                    <div style={{ font: 'var(--fw-semibold) 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', marginBottom: 'var(--sp-2)' }}>
+                      Pompes — type de carburant par côté
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                      {Array.from({ length: nb }, (_, i) => i + 1).map(numero => (
+                        <div key={numero} style={{ display: 'flex', gap: 'var(--sp-3)', alignItems: 'center', flexWrap: 'wrap' }}>
+                          <span style={{ font: '600 13px/1.3 var(--font-ui)', minWidth: 72 }}>Machine {numero}</span>
+                          <Select size="sm" value={produitDe(numero, 'a')} onChange={e => upMachine(s.id, numero, 'a', Number(e.target.value))} options={options} style={{ flex: '1 1 160px' }} />
+                          <Select size="sm" value={produitDe(numero, 'b')} onChange={e => upMachine(s.id, numero, 'b', Number(e.target.value))} options={options} style={{ flex: '1 1 160px' }} />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })()}
               <Field label="Marge réelle sur vente à bon (F/L)" hint="Laisser vide = même marge qu'en espèces (Entreprise > marge carburant). Une partie de la marge sur bon repart souvent à la maison mère." style={{ maxWidth: 280 }}>
                 <Input type="number" numeric value={s.marge_bon ?? ''} placeholder="= marge espèces" onChange={e => upS(s.id, 'marge_bon', e.target.value)} />
               </Field>
