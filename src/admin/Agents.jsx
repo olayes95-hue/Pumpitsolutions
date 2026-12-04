@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, edgeErrorMessage } from '../lib/supabase'
 import { useAuth } from '../lib/auth.jsx'
 import { fcfa, frDate, today } from '../lib/format'
 import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
@@ -132,7 +132,7 @@ export default function Agents() {
     setBusy(true); setLienInvite('')
     const { data, error } = await supabase.functions.invoke('admin-create-agent', { body: { email: nf.email.trim(), role: nf.role } })
     setBusy(false)
-    if (error || data?.error) return fail(error || new Error(data.error))
+    if (error || data?.error) return fail(data?.error || await edgeErrorMessage(error))
     setErr(''); setMsg('Compte créé — transmettez le lien ci-dessous au nouvel agent pour qu\'il choisisse son mot de passe.')
     setLienInvite(data.action_link || '')
     setNf({ email: '', role: 'support' })

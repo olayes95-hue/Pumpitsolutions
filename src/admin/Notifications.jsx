@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, edgeErrorMessage } from '../lib/supabase'
 import { frDate } from '../lib/format'
 import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
 import { Button } from '../ds/pumpit/components/core/Button.jsx'
@@ -156,7 +156,7 @@ export default function Notifications() {
       body: { trigger_key: f.trigger_key, destinataire_email: testEmail.trim(), sujet: f.sujet, corps_html: f.corps_html, variables: vars },
     })
     setBusy(false)
-    if (error || data?.error) return fail(error || data.error)
+    if (error || data?.error) return fail(data?.error || await edgeErrorMessage(error))
     ok('E-mail de test envoyé à ' + testEmail.trim() + '.'); load()
   }
 

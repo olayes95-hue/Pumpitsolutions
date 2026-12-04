@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, edgeErrorMessage } from '../lib/supabase'
 import { useAuth } from '../lib/auth.jsx'
 import { useOffre } from '../lib/offre.jsx'
 import { Panel } from '../ds/pumpit/components/core/Panel.jsx'
@@ -181,7 +181,7 @@ export default function Stations() {
     const newEmail = (u._emailDraft || '').trim()
     if (!newEmail || newEmail === u.email) return
     const { data, error } = await supabase.functions.invoke('admin-update-email', { body: { profile_id: u.id, new_email: newEmail } })
-    if (error || data?.error) { fail(error || data.error); return }
+    if (error || data?.error) { fail(data?.error || await edgeErrorMessage(error)); return }
     flash('Email mis à jour'); load()
   }
   // Retire l'accès à l'application (supprime la ligne profil) — ne supprime PAS le compte
