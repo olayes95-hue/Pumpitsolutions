@@ -17,6 +17,8 @@ import { AlertBanner } from '../ds/pumpit/components/feedback/AlertBanner.jsx'
 import { DataTable } from '../ds/pumpit/components/data/DataTable.jsx'
 import { Pagination } from '../ds/pumpit/components/data/Pagination.jsx'
 import { Drawer } from '../ds/pumpit/components/feedback/Drawer.jsx'
+import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
+import DemoRequests from './DemoRequests.jsx'
 
 const lendemain = (iso) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10) }
 
@@ -25,6 +27,7 @@ export default function Clients() {
   const { organisation, refreshOrganisation, agentCan } = useAuth()
   const peutFacturer = agentCan('facturation')
   const emetteur = usePlateforme()
+  const [tab, setTab] = useState('clients')
   const [orgs, setOrgs] = useState([])
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
@@ -180,6 +183,8 @@ export default function Clients() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-5)' }}>
+      <Tabs value={tab} onChange={setTab} items={[{ value: 'clients', label: 'Clients' }, { value: 'demandes', label: 'Demandes de démo' }]} />
+      {tab === 'demandes' ? <DemoRequests /> : (<>
       {!ficheId && err && <AlertBanner tone="alarm" title="Action impossible" onDismiss={() => setErr('')}>{err}</AlertBanner>}
       {!ficheId && msg && <AlertBanner tone="ok" title="Enregistré" onDismiss={() => setMsg('')}>{msg}</AlertBanner>}
 
@@ -355,6 +360,7 @@ export default function Clients() {
       </Drawer>
 
       <FactureSheet facture={aImprimer} client={fiche} emetteur={emetteur} onDone={() => setAImprimer(null)} />
+      </>)}
     </div>
   )
 }
