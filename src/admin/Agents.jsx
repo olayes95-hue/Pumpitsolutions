@@ -30,6 +30,8 @@ export default function Agents() {
   const [matrice, setMatrice] = useState({})   // role_key -> Set des permissions cochées (brouillon)
   const [modifie, setModifie] = useState(false)
   const [f, setF] = useState({ email: '', role: 'support' })
+  const [nf, setNf] = useState({ email: '', role: 'support' })
+  const [lienInvite, setLienInvite] = useState('')
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
@@ -124,6 +126,18 @@ export default function Agents() {
     await definir(f.email.trim(), f.role, 'Agent ajouté. Il accède au back-office à sa prochaine connexion.')
     setF({ email: '', role: 'support' })
   }
+  async function creerAgent(e) {
+    e.preventDefault()
+    if (!nf.email.trim()) return fail('Renseignez l\'e-mail du nouvel agent.')
+    setBusy(true); setLienInvite('')
+    const { data, error } = await supabase.functions.invoke('admin-create-agent', { body: { email: nf.email.trim(), role: nf.role } })
+    setBusy(false)
+    if (error || data?.error) return fail(error || new Error(data.error))
+    setErr(''); setMsg('Compte créé — transmettez le lien ci-dessous au nouvel agent pour qu\'il choisisse son mot de passe.')
+    setLienInvite(data.action_link || '')
+    setNf({ email: '', role: 'support' })
+    load()
+  }
 
   const optionsRole = roles.map(r => ({ value: r.key, label: r.label }))
   const cols = [
@@ -148,14 +162,32 @@ export default function Agents() {
         {agents.length ? <DataTable columns={cols} rows={agents} zebra={false} /> : <PanelEmpty icon="users" label="Aucun agent." />}
       </Panel>
 
-      <Panel title="Ajouter un agent">
+      <Panel title="Créer un nouvel agent">
         <p style={{ color: 'var(--text-muted)', margin: '0 0 var(--sp-4)' }}>
-          La personne crée d'abord son compte sur l'écran de connexion (le code entreprise peut être quelconque). Saisissez ensuite son e-mail ici : son compte est validé et rattaché à l'équipe PumpIT.
+          Crée directement le compte — pas besoin que la personne passe par l'écran de connexion public (pensé pour les clients, avec un code entreprise). Le compte n'est rattaché à aucune station ni organisation.
+        </p>
+        <form onSubmit={creerAgent} style={{ display: 'flex', alignItems: 'flex-end', flexWrap: 'wrap', gap: 'var(--sp-4)' }}>
+          <Field label="E-mail du nouvel agent" required style={{ flex: '1 1 260px', maxWidth: 380 }}><Input type="email" value={nf.email} onChange={e => setNf({ ...nf, email: e.target.value })} /></Field>
+          <Field label="Rôle"><Select value={nf.role} options={optionsRole} onChange={e => setNf({ ...nf, role: e.target.value })} /></Field>
+          <Button type="submit" tone="primary" disabled={busy}>Créer le compte</Button>
+        </form>
+        {lienInvite && (
+          <div style={{ marginTop: 'var(--sp-4)' }}>
+            <Field label="Lien à transmettre au nouvel agent (pour choisir son mot de passe)">
+              <Input value={lienInvite} readOnly onFocus={e => e.target.select()} />
+            </Field>
+          </div>
+        )}
+      </Panel>
+
+      <Panel title="Rattacher un compte existant">
+        <p style={{ color: 'var(--text-muted)', margin: '0 0 var(--sp-4)' }}>
+          Si la personne a déjà un compte PumpIT (elle s'est créée un accès sur l'écran de connexion), saisissez son e-mail ici pour le rattacher à l'équipe PumpIT.
         </p>
         <form onSubmit={ajouter} style={{ display: 'flex', alignItems: 'flex-end', flexWrap: 'wrap', gap: 'var(--sp-4)' }}>
           <Field label="E-mail du compte" required style={{ flex: '1 1 260px', maxWidth: 380 }}><Input type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} /></Field>
           <Field label="Rôle"><Select value={f.role} options={optionsRole} onChange={e => setF({ ...f, role: e.target.value })} /></Field>
-          <Button type="submit" tone="primary" disabled={busy}>Ajouter l'agent</Button>
+          <Button type="submit" tone="primary" disabled={busy}>Rattacher</Button>
         </form>
       </Panel>
 
