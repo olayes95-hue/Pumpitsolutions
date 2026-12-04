@@ -133,7 +133,9 @@ export default function Agents() {
     const { data, error } = await supabase.functions.invoke('admin-create-agent', { body: { email: nf.email.trim(), role: nf.role } })
     setBusy(false)
     if (error || data?.error) return fail(data?.error || await edgeErrorMessage(error))
-    setErr(''); setMsg('Compte créé — transmettez le lien ci-dessous au nouvel agent pour qu\'il choisisse son mot de passe.')
+    setErr(''); setMsg(data.deja_existant
+      ? 'Un compte existait déjà avec cet e-mail — rattaché à l\'équipe PumpIT. Lien ci-dessous s\'il doit réinitialiser son mot de passe.'
+      : 'Compte créé — transmettez le lien ci-dessous au nouvel agent pour qu\'il choisisse son mot de passe.')
     setLienInvite(data.action_link || '')
     setNf({ email: '', role: 'support' })
     load()

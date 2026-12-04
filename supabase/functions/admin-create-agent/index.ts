@@ -43,22 +43,32 @@ Deno.serve(async (req) => {
     const { data: created, error: createErr } = await sb.auth.admin.createUser({
       email, email_confirm: true, password: crypto.randomUUID(),
     })
-    if (createErr) return json({ error: createErr.message }, 400)
+    let dejaExistant = false
+    if (createErr) {
+      // Compte déjà existant (ancien client, agent déjà créé puis retiré…) : même résultat que
+      // "Rattacher un compte existant" (agent_definir, déjà protégé par agent_can('agents')) —
+      // pas besoin que l'admin sache si le compte existait déjà, "Créer un nouvel agent"
+      // marche dans les deux cas.
+      if (!/already.*registered/i.test(createErr.message)) return json({ error: createErr.message }, 400)
+      dejaExistant = true
+      const { error: defErr } = await asCaller.rpc("agent_definir", { p_email: email, p_role: role })
+      if (defErr) return json({ error: defErr.message }, 400)
+    } else {
+      // handle_new_user (trigger sur auth.users) vient de rattacher ce compte à une organisation
+      // par défaut et de lui donner le rôle "gerant" — on efface ça : un agent plateforme n'est
+      // rattaché à aucune station ni organisation.
+      const { error: updErr } = await sb.from("profiles").update({
+        organisation_id: null, station_id: null, plateforme_role: role, approved: true,
+      }).eq("id", created.user.id)
+      if (updErr) return json({ error: updErr.message }, 400)
+    }
 
-    // handle_new_user (trigger sur auth.users) vient de rattacher ce compte à une organisation
-    // par défaut et de lui donner le rôle "gerant" — on efface ça : un agent plateforme n'est
-    // rattaché à aucune station ni organisation.
-    const { error: updErr } = await sb.from("profiles").update({
-      organisation_id: null, station_id: null, plateforme_role: role, approved: true,
-    }).eq("id", created.user.id)
-    if (updErr) return json({ error: updErr.message }, 400)
-
-    // Lien pour que l'agent choisisse lui-même son mot de passe — l'admin le lui transmet à la
-    // main (WhatsApp, email…), pas d'hypothèse ici sur un fournisseur d'email particulier.
+    // Lien pour que l'agent choisisse (ou réinitialise) son mot de passe — l'admin le lui
+    // transmet à la main (WhatsApp, email…), pas d'hypothèse sur un fournisseur d'email.
     const { data: link, error: linkErr } = await sb.auth.admin.generateLink({ type: "recovery", email })
     if (linkErr) return json({ error: linkErr.message }, 400)
 
-    return json({ ok: true, action_link: link.properties?.action_link })
+    return json({ ok: true, deja_existant: dejaExistant, action_link: link.properties?.action_link })
   } catch (e) {
     return json({ error: String(e) }, 500)
   }
