@@ -51,7 +51,7 @@ const ML = { '01':'Janv','02':'Févr','03':'Mars','04':'Avril','05':'Mai','06':'
 const blankCharge = () => ({ categorie: 'LOYER', montant: '', note: '', statut: 'a_payer', date_paiement: '', code_comptable: '', photo_path: null })
 
 export default function Finance() {
-  const { session, can } = useAuth()
+  const { session, can, organisation } = useAuth()
   const { stationId, current, stations, vueConsolidee, stationIdsActifs } = useStation()
   // Vue consolidée (choisie dans le sélecteur de station global, "Toutes les stations") : résumé
   // volontairement limité à des totaux sûrs (produits/charges/résultat avant IS, trésorerie
@@ -340,10 +340,12 @@ export default function Finance() {
   const chiffreAffaires = venteCarburant + venteGaz + venteLubrifiant + venteSuperette + autresProduits
   const totalAchats = achatCarburantRetenu + achatGazRetenu + achatLubrifiantRetenu + achatSuperetteRetenu + achatAutre
   const margeCommerciale = chiffreAffaires - totalAchats
-  // Impôt sur les résultats : 0,1 % du chiffre d'affaires (régime forfaitaire) — calculé
+  // Impôt sur les résultats : taux du régime forfaitaire (0,1 % du CA au Bénin — réglable par
+  // client depuis Clients.jsx > organisation, pour un client dans un autre pays/régime) — calculé
   // automatiquement, jamais saisi à la main ; vient en plus de totCharges (RÉSULTAT ci-dessus
   // reste le résultat AVANT cet impôt, comme c'est déjà montré/exporté ailleurs).
-  const impotResultat = chiffreAffaires * 0.001
+  const impotResultat = chiffreAffaires * (organisation?.taux_impot_resultat ?? 0.001)
+  const tauxImpotPct = ((organisation?.taux_impot_resultat ?? 0.001) * 100).toLocaleString('fr-FR', { maximumFractionDigits: 3 })
   // Montant pré-calculé (0,1% du CA), mais modifiable : une charge catégorie IMPOT_RESULTAT pour
   // le mois (saisie dans Charges fixes) remplace le calcul automatique — demande explicite de
   // l'utilisateur (le forfaitaire réel peut différer du calcul théorique).
@@ -370,7 +372,7 @@ export default function Finance() {
     { id: 'chargesFixes', label: 'Charges fixes (saisies)', value: fcfa(totManuel) },
     ...(impotsTaxes > 0 ? [{ id: 'impotsTaxes', label: 'dont impôts et taxes', value: fcfa(impotsTaxes) }] : []),
     { id: 'resultat', kind: 'total', label: 'RÉSULTAT', value: fcfa(resultat), color: resultat < 0 ? 'var(--state-alarm)' : 'var(--state-ok)' },
-    { id: 'is', label: impotResultatOverride ? 'Impôt sur les résultats (corrigé, au lieu de 0,1 % du CA)' : 'Impôt sur les résultats (0,1 % du chiffre d\'affaires)', value: `− ${fcfa(impotResultatRetenu)}` },
+    { id: 'is', label: impotResultatOverride ? `Impôt sur les résultats (corrigé, au lieu de ${tauxImpotPct} % du CA)` : `Impôt sur les résultats (${tauxImpotPct} % du chiffre d'affaires)`, value: `− ${fcfa(impotResultatRetenu)}` },
     { id: 'resultatNet', kind: 'total', label: 'RÉSULTAT NET (après IS)', value: fcfa(resultatNetApresIS), color: resultatNetApresIS < 0 ? 'var(--state-alarm)' : 'var(--state-ok)' },
   ]
   const detailCommercialRows = [
@@ -600,7 +602,7 @@ export default function Finance() {
       { poste: 'Charges fixes', montant: Math.round(totManuel) },
       { poste: '= CHARGES', montant: Math.round(totCharges) },
       { poste: 'RÉSULTAT', montant: Math.round(resultat) },
-      { poste: "Impôt sur les résultats" + (impotResultatOverride ? ' (corrigé)' : ' (0,1% du CA)'), montant: -Math.round(impotResultatRetenu) },
+      { poste: "Impôt sur les résultats" + (impotResultatOverride ? ' (corrigé)' : ` (${tauxImpotPct}% du CA)`), montant: -Math.round(impotResultatRetenu) },
       { poste: 'RÉSULTAT NET (après IS)', montant: Math.round(resultatNetApresIS) },
     ]
     exportRowsToCsv(`compte-resultat-${mois || annee}.csv`, columns, data)
@@ -871,7 +873,7 @@ export default function Finance() {
       <Panel title="Compte de résultat" meta={mois || annee} actions={<Button size="sm" onClick={exportCompteResultat}>Exporter (CSV)</Button>} flush>
         <LedgerTable rows={compteResultatRows} />
         <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 'var(--sp-4) var(--gutter-panel) 0' }}>
-          SBEE, carburant/déplacement et les pertes sur livraisons sont <b>déduits automatiquement</b> (dépenses quotidiennes et livraisons réceptionnées). Les charges fixes se <b>reportent d'un mois sur l'autre</b> (bouton ci-dessous), tout reste modifiable. L'impôt sur les résultats est pré-calculé (0,1 % du CA) mais {impotResultatOverride ? 'a été corrigé pour ce mois' : 'reste modifiable'}.
+          SBEE, carburant/déplacement et les pertes sur livraisons sont <b>déduits automatiquement</b> (dépenses quotidiennes et livraisons réceptionnées). Les charges fixes se <b>reportent d'un mois sur l'autre</b> (bouton ci-dessous), tout reste modifiable. L'impôt sur les résultats est pré-calculé ({tauxImpotPct} % du CA) mais {impotResultatOverride ? 'a été corrigé pour ce mois' : 'reste modifiable'}.
         </p>
         {can('manage_finance') && mois && (
           <div style={{ margin: '0 var(--gutter-panel) var(--sp-4)' }}>

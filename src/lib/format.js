@@ -1,7 +1,13 @@
+// Symbole monétaire du client connecté — 'F' par défaut (Bénin/zone XOF), réglé une fois au
+// chargement de l'organisation (voir setDeviseSymbole, appelé depuis lib/auth.jsx) plutôt que de
+// faire passer la devise à chaque appel de fcfa() dans toute l'app (des centaines d'appels).
+let deviseSymbole = 'F'
+export const setDeviseSymbole = (s) => { deviseSymbole = (s || 'F').trim() || 'F' }
+
 export const fcfa = (n) =>
   (n === null || n === undefined || n === '' || isNaN(n))
     ? '—'
-    : Math.round(Number(n)).toLocaleString('fr-FR') + ' F'
+    : Math.round(Number(n)).toLocaleString('fr-FR') + ' ' + deviseSymbole
 
 export const num = (n) =>
   (n === null || n === undefined || n === '' || isNaN(n))

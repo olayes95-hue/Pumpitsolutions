@@ -491,7 +491,7 @@ export default function Stations() {
                     options={[{ value: '', label: 'Non renseigné' }, { value: 'true', label: 'Oui' }, { value: 'false', label: 'Non' }]} />
                 </Field>
               )}
-              <Field label="Salaire mensuel (F CFA)" hint="Utilisé comme base pour la charge SALAIRES dans Point financier.">
+              <Field label="Salaire mensuel" hint="Utilisé comme base pour la charge SALAIRES dans Point financier.">
                 <Input type="number" inputMode="decimal" numeric value={rhForm.salaire_mensuel} onChange={e => setRhForm(p => ({ ...p, salaire_mensuel: e.target.value }))} />
               </Field>
               <Field label="Assurance maladie — expiration">

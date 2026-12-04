@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { supabase } from './supabase'
 import { fonctionsDe, etatAbonnement } from './formules'
-import { today } from './format'
+import { today, setDeviseSymbole } from './format'
 
 const AuthCtx = createContext(null)
 export const useAuth = () => useContext(AuthCtx)
@@ -122,7 +122,7 @@ export function AuthProvider({ children }) {
   // Organisation (client) du compte. Le cloisonnement est fait par la base (RLS) :
   // cette lecture ne sert qu'à l'affichage (nom du client, code d'invitation).
   useEffect(() => {
-    if (!profile?.organisation_id) { setOrganisation(null); setOrganisationReady(true); return }
+    if (!profile?.organisation_id) { setOrganisation(null); setOrganisationReady(true); setDeviseSymbole('F'); return }
     setOrganisationReady(false)
     // L'offre et les réglages d'essai sont chargés en même temps : sans eux, on ne sait pas
     // quelles fonctions afficher ni si l'accès est ouvert.
@@ -132,6 +132,7 @@ export function AuthProvider({ children }) {
       supabase.from('plateforme_reglages').select('essai_formule, suspendre_fin_essai').eq('id', 1).maybeSingle(),
     ]).then(([o, f, r]) => {
       setOrganisation(o.data || null); setFormules(f.data || []); setReglagesPlateforme(r.data || null)
+      setDeviseSymbole(o.data?.devise_symbole)
       setOrganisationReady(true)
     })
   }, [profile?.organisation_id, orgVersion])

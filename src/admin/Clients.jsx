@@ -349,6 +349,26 @@ export default function Clients() {
             </div>
 
             <div style={bloc}>
+              <h3 style={titre}>Pays & devise</h3>
+              <p style={{ font: '400 13px/1.45 var(--font-ui)', color: 'var(--text-muted)', margin: '0 0 var(--sp-3)' }}>
+                Pour un client hors du Bénin : devise affichée partout dans son app, et taux de l'impôt sur les résultats (régime forfaitaire local) utilisé dans son Point financier.
+              </p>
+              <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                <Field label="Pays" style={{ flex: '1 1 160px' }}>
+                  <Input value={fiche.pays || ''} onChange={e => setFiche({ ...fiche, pays: e.target.value })} onBlur={() => majClient({ pays: fiche.pays || 'Bénin' }, 'Pays enregistré.')} />
+                </Field>
+                <Field label="Symbole de la devise" hint="ex : F, ₦, GH₵" style={{ flex: '1 1 140px' }}>
+                  <Input value={fiche.devise_symbole || ''} onChange={e => setFiche({ ...fiche, devise_symbole: e.target.value })} onBlur={() => majClient({ devise_symbole: fiche.devise_symbole || 'F' }, 'Devise enregistrée.')} />
+                </Field>
+                <Field label="Impôt sur les résultats (%)" hint="0,1 au Bénin" style={{ flex: '1 1 140px' }}>
+                  <Input numeric inputMode="decimal" value={fiche.taux_impot_resultat_pct ?? (Number(fiche.taux_impot_resultat || 0) * 100)}
+                    onChange={e => setFiche({ ...fiche, taux_impot_resultat_pct: e.target.value })}
+                    onBlur={() => majClient({ taux_impot_resultat: (Number(String(fiche.taux_impot_resultat_pct ?? (Number(fiche.taux_impot_resultat || 0) * 100)).replace(',', '.')) || 0) / 100 }, 'Taux d\'impôt enregistré.')} />
+                </Field>
+              </div>
+            </div>
+
+            <div style={bloc}>
               <h3 style={titre}>Ancienne application</h3>
               <Checkbox checked={!!fiche.accepte_inscription_sans_code} onChange={basculerSansCode} label="Rattacher à ce client les comptes créés sans code" />
               <p style={{ font: '400 13px/1.45 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>
