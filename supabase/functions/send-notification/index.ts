@@ -51,6 +51,20 @@ function render(template: string, vars: Record<string, string>): string {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS })
   try {
+    // Faille trouvée en revue de sécurité : cette fonction n'était protégée par AUCUN contrôle —
+    // le gateway Supabase (verify_jwt) ne demande qu'un JWT signé valide, et la clé publique
+    // "anon" (déjà exposée dans le bundle front-end) en est un. N'importe qui pouvait s'en servir
+    // comme relai d'emails ouvert, avec l'identité et la réputation d'expéditeur de PumpIT
+    // (destinataire_email/sujet/corps_html entièrement fournis par l'appelant, aucune validation).
+    // En réalité, seul Notifications.jsx (admin) l'appelle, jamais notification-poller (qui
+    // envoie directement à Brevo lui-même) — le contrôle ci-dessous est donc suffisant, pas
+    // besoin d'un secret partagé façon Cron.
+    const asCaller = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+      global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } },
+    })
+    const { data: autorise } = await asCaller.rpc("agent_can", { p_permission: "notifications" })
+    if (!autorise) return json({ error: "Permission « notifications » requise." }, 403)
+
     const { rule_id, trigger_key, destinataire_email, sujet, corps_html, variables } = await req.json()
     if (!destinataire_email || !sujet || !corps_html) return json({ error: "destinataire_email, sujet et corps_html requis" }, 400)
 
