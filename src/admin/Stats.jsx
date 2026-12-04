@@ -25,6 +25,9 @@ export default function Stats() {
   const [stations, setStations] = useState([])
   const [activite, setActivite] = useState([])
   const [formules, setFormules] = useState([])
+  const [mrr, setMrr] = useState([])
+  const [commerciaux, setCommerciaux] = useState([])
+  const [resultats, setResultats] = useState([])
   const [filtre, setFiltre] = useState('toutes')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
@@ -32,11 +35,15 @@ export default function Stats() {
 
   useEffect(() => { setPage(1) }, [filtre])
   useEffect(() => {
-    Promise.all([supabase.rpc('bo_supervision'), supabase.rpc('bo_stations'), supabase.rpc('bo_activite', { p_jours: 30 }), supabase.from('formules').select('*').order('ordre')])
-      .then(([c, s, a, f]) => {
+    Promise.all([
+      supabase.rpc('bo_supervision'), supabase.rpc('bo_stations'), supabase.rpc('bo_activite', { p_jours: 30 }), supabase.from('formules').select('*').order('ordre'),
+      supabase.rpc('bo_mrr_mensuel', { p_mois: 12 }), supabase.rpc('bo_performance_commerciale'), supabase.rpc('bo_resultat_organisations'),
+    ])
+      .then(([c, s, a, f, m, co, r]) => {
         const e = c.error || s.error || a.error
         if (e) setErr(e.message)
         setClients(c.data || []); setStations(s.data || []); setActivite(a.data || []); setFormules(f.data || [])
+        setMrr(m.data || []); setCommerciaux(co.data || []); setResultats(r.data || [])
       })
   }, [])
 
@@ -58,6 +65,36 @@ export default function Stats() {
   })
   const nouveaux = derniersMois(6).map(m => ({ mois: libelleMois(m), Clients: clients.filter(c => moisDe(c.created_at) === m).length }))
   const jours = activite.map(a => ({ jour: a.jour.slice(8, 10) + '/' + a.jour.slice(5, 7), Stations: Number(a.stations), Saisies: Number(a.saisies) }))
+
+  // Revenu réellement facturé (factures), mois par mois — distinct de "Répartition par offre"
+  // (une photo du revenu théorique actuel) : ici, l'historique de ce qui a vraiment été émis.
+  const mrrChart = mrr.map(m => ({ mois: libelleMois(m.mois), 'Revenu HT': Math.round(Number(m.montant_ht)) }))
+
+  // Conversion essai → payant, par mois de création (cohorte) — seuls les clients ayant eu un
+  // essai (essai_jusqu_au renseigné) comptent ; "converti" = actif ou en retard de paiement
+  // aujourd'hui (pas suspendu, pas encore en essai, pas essai terminé sans payer).
+  const conversionEssai = derniersMois(6).map(m => {
+    const cohortec = clients.filter(c => c.essai_jusqu_au && moisDe(c.created_at) === m)
+    const convertis = cohortec.filter(c => ['actif', 'retard'].includes(cleClient[c.id]))
+    return { mois: libelleMois(m), total: cohortec.length, convertis: convertis.length, taux: cohortec.length ? Math.round(100 * convertis.length / cohortec.length) : null }
+  })
+
+  // Répartition par pays — maintenant que chaque client en a un (par défaut Bénin).
+  const parPays = Object.values(clients.reduce((acc, c) => {
+    const p = c.pays || 'Bénin'
+    const st = stations.filter(s => s.organisation_id === c.id)
+    acc[p] = acc[p] || { pays: p, clients: 0, stations: 0, revenu: 0 }
+    acc[p].clients += 1
+    acc[p].stations += st.length
+    if (['actif', 'retard'].includes(cleClient[c.id])) acc[p].revenu += st.reduce((t, s) => t + Number(s.prix_mensuel || 0), 0)
+    return acc
+  }, {})).sort((a, b) => b.clients - a.clients)
+
+  // Clients en résultat positif/négatif (produits − charges du mois en cours, même formule que
+  // le Point financier de chaque client — voir bo_resultat_organisations).
+  const nbPositif = resultats.filter(r => Number(r.resultat) > 0).length
+  const nbNegatif = resultats.filter(r => Number(r.resultat) < 0).length
+  const nbNul = resultats.length - nbPositif - nbNegatif
   const liste = filtre === 'toutes' ? stations : stations.filter(s => s.etat === filtre)
   const tooltip = { background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }
 
@@ -109,6 +146,68 @@ export default function Stats() {
           </div>
         </Panel>
       </div>
+
+      <Panel title="Revenu facturé (MRR)" meta="12 derniers mois">
+        {mrrChart.length ? (
+          <div style={{ width: '100%', height: 220 }}>
+            <ResponsiveContainer>
+              <BarChart data={mrrChart} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <XAxis dataKey="mois" fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} />
+                <YAxis fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} width={48} tickFormatter={v => (v / 1e6).toFixed(1) + 'M'} />
+                <Tooltip contentStyle={tooltip} cursor={{ fill: 'var(--brume)' }} formatter={v => fcfa(v)} />
+                <Bar dataKey="Revenu HT" fill="var(--vert-pump)" radius={[5, 5, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        ) : <PanelEmpty icon="wallet" label="Aucune facture émise sur la période." />}
+      </Panel>
+
+      <div className="pi-bo-2col pi-bo-large">
+        <Panel title="Conversion essai → payant" meta="par mois de création" flush>
+          {conversionEssai.some(c => c.total > 0) ? <DataTable zebra={false} rows={conversionEssai.map(c => ({ ...c, id: c.mois }))} columns={[
+            { key: 'mois', header: 'Mois' },
+            { key: 'total', header: 'Essais démarrés', numeric: true, align: 'right' },
+            { key: 'convertis', header: 'Convertis', numeric: true, align: 'right' },
+            { key: 'taux', header: 'Taux', numeric: true, align: 'right', render: l => l.taux == null ? '—' : <span style={{ color: l.taux >= 50 ? 'var(--state-ok)' : 'var(--state-warn)' }}>{l.taux}%</span> },
+          ]} /> : <PanelEmpty icon="trending-up" label="Aucun essai démarré sur la période." />}
+        </Panel>
+        <Panel title="Répartition par pays" flush>
+          {parPays.length ? <DataTable zebra={false} rows={parPays.map(p => ({ ...p, id: p.pays }))} columns={[
+            { key: 'pays', header: 'Pays', render: l => <b style={{ fontWeight: 600 }}>{l.pays}</b> },
+            { key: 'clients', header: 'Clients', numeric: true, align: 'right' },
+            { key: 'stations', header: 'Stations', numeric: true, align: 'right' },
+            { key: 'revenu', header: 'Revenu mensuel', numeric: true, align: 'right', render: l => fcfa(l.revenu) },
+          ]} /> : <PanelEmpty icon="map-pin" label="Aucun client." />}
+        </Panel>
+      </div>
+
+      {commerciaux.length > 0 && (
+        <Panel title="Performance commerciale" flush>
+          <DataTable zebra={false} rows={commerciaux.map(c => ({ ...c, id: c.agent_id }))} columns={[
+            { key: 'full_name', header: 'Commercial', render: l => <b style={{ fontWeight: 600 }}>{l.full_name}</b> },
+            { key: 'nb_clients', header: 'Clients apportés', numeric: true, align: 'right' },
+            { key: 'revenu_mensuel', header: 'Revenu mensuel généré', numeric: true, align: 'right', render: l => fcfa(l.revenu_mensuel) },
+            { key: 'total_du', header: 'Commission due', numeric: true, align: 'right', render: l => fcfa(l.total_du) },
+            { key: 'total_verse', header: 'Commission versée', numeric: true, align: 'right', render: l => fcfa(l.total_verse) },
+            { key: 'solde_du', header: 'Solde dû', numeric: true, align: 'right', render: l => <span style={{ color: Number(l.solde_du) > 0 ? 'var(--state-warn)' : 'var(--text-body)' }}>{fcfa(l.solde_du)}</span> },
+          ]} />
+        </Panel>
+      )}
+
+      <Panel title="Résultat des clients" meta="mois en cours, même calcul que leur Point financier" flush>
+        <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap', padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
+          <Badge tone="ok">{nbPositif} en positif</Badge>
+          <Badge tone="alarm">{nbNegatif} en négatif</Badge>
+          {nbNul > 0 && <Badge tone="idle">{nbNul} à zéro / pas de données</Badge>}
+        </div>
+        {resultats.length ? <DataTable zebra={false} rows={resultats.map(r => ({ ...r, id: r.organisation_id }))} columns={[
+          { key: 'organisation_nom', header: 'Client', render: l => <b style={{ fontWeight: 600 }}>{l.organisation_nom}</b> },
+          { key: 'pays', header: 'Pays', optional: '1' },
+          { key: 'produits', header: 'Produits', numeric: true, align: 'right', render: l => fcfa(l.produits) },
+          { key: 'charges', header: 'Charges', numeric: true, align: 'right', render: l => fcfa(l.charges) },
+          { key: 'resultat', header: 'Résultat', numeric: true, align: 'right', render: l => <span style={{ fontWeight: 600, color: Number(l.resultat) < 0 ? 'var(--state-alarm)' : 'var(--state-ok)' }}>{fcfa(l.resultat)}</span> },
+        ]} /> : <PanelEmpty icon="wallet" label="Aucune donnée pour le mois en cours." />}
+      </Panel>
 
       <Panel title="État des stations" meta={`${liste.length}`} flush>
         <div style={{ padding: '0 var(--gutter-panel) var(--sp-4)' }}>
