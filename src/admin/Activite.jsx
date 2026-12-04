@@ -44,7 +44,7 @@ function valeurTexte(v) {
   return String(v)
 }
 
-export default function Activite() {
+function JournalBackoffice() {
   const [lignes, setLignes] = useState([])
   const [categorie, setCategorie] = useState('tous')
   const [ouverteId, setOuverteId] = useState(null)
@@ -75,7 +75,7 @@ export default function Activite() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-5)' }}>
       <Tabs value={categorie} onChange={setCategorie} items={CATEGORIES} />
-      <Panel title="Journal d'activité" meta={`${filtrees.length}`} flush>
+      <Panel title="Journal du back-office" meta={`${filtrees.length}`} flush>
         {filtrees.length ? <DataTable columns={columns} rows={filtrees} /> : <PanelEmpty icon="history" label="Aucune activité pour l'instant." />}
       </Panel>
 
@@ -98,6 +98,101 @@ export default function Activite() {
           </div>
         )}
       </Drawer>
+    </div>
+  )
+}
+
+// Connexions (réussies et échouées) sur TOUS les clients — vue plateforme, voir
+// connexions_plateforme() (migration_v178). Alimenté depuis lib/auth.jsx (succès) et
+// Login.jsx (échec) : auth.audit_log_entries (le journal d'auth intégré de Supabase) n'est pas
+// peuplé sur ce projet, d'où cette table dédiée.
+function Connexions() {
+  const [lignes, setLignes] = useState([])
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    supabase.rpc('connexions_plateforme', { p_limit: 300 }).then(({ data, error }) => {
+      if (error) { setErr(error.message); return }
+      setLignes(data || [])
+    })
+  }, [])
+  const columns = [
+    { key: 'created_at', header: 'Quand', render: l => dateHeure(l.created_at) },
+    { key: 'email_tentative', header: 'E-mail saisi', render: l => l.email_tentative || '—' },
+    { key: 'full_name', header: 'Compte', render: l => l.full_name || '—' },
+    { key: 'organisation_nom', header: 'Client', render: l => l.organisation_nom || '—' },
+    { key: 'succes', header: 'Résultat', render: l => <Badge tone={l.succes ? 'ok' : 'alarm'}>{l.succes ? 'Réussie' : 'Échouée'}</Badge> },
+    { key: 'raison_echec', header: 'Raison', render: l => l.succes ? '—' : (l.raison_echec || '—') },
+  ]
+  return (
+    <Panel title="Connexions" meta={`${lignes.length}`} flush>
+      {err && <p style={{ padding: 'var(--gutter-panel)', color: 'var(--state-alarm)' }}>{err}</p>}
+      {lignes.length ? <DataTable columns={columns} rows={lignes} /> : <PanelEmpty icon="history" label="Aucune connexion enregistrée pour l'instant." />}
+    </Panel>
+  )
+}
+
+// Activité des clients (toutes organisations confondues) — voir activite_clients_plateforme()
+// (migration_v178), qui relit audit_log (déjà en place côté app client) à travers la permission
+// "agents" plutôt que d'affaiblir son cloisonnement par organisation (tenant_isolation).
+function ActiviteClients() {
+  const [lignes, setLignes] = useState([])
+  const [err, setErr] = useState('')
+  const [ouverteId, setOuverteId] = useState(null)
+  useEffect(() => {
+    supabase.rpc('activite_clients_plateforme', { p_limit: 300 }).then(({ data, error }) => {
+      if (error) { setErr(error.message); return }
+      setLignes(data || [])
+    })
+  }, [])
+  const ouverte = lignes.find(l => l.id === ouverteId) || null
+  const columns = [
+    { key: 'changed_at', header: 'Quand', render: l => dateHeure(l.changed_at) },
+    { key: 'organisation_nom', header: 'Client', render: l => l.organisation_nom || '—' },
+    { key: 'changed_by_email', header: 'Qui', render: l => l.changed_by_email || '—' },
+    { key: 'table_name', header: 'Sur', render: l => l.table_name },
+    { key: 'action', header: 'Action', render: l => <Badge tone={ACTION_TONE[l.action] || 'idle'}>{ACTION_LABEL[l.action] || l.action}</Badge> },
+    { key: 'ouvrir', header: '', align: 'right', render: l => <Button size="sm" onClick={() => setOuverteId(l.id)}>Détail</Button> },
+  ]
+  return (
+    <>
+      <Panel title="Activité des clients" meta={`${lignes.length}`} flush>
+        {err && <p style={{ padding: 'var(--gutter-panel)', color: 'var(--state-alarm)' }}>{err}</p>}
+        {lignes.length ? <DataTable columns={columns} rows={lignes} /> : <PanelEmpty icon="history" label="Aucune activité enregistrée pour l'instant." />}
+      </Panel>
+      <Drawer open={!!ouverte} onClose={() => setOuverteId(null)}
+        title={ouverte?.table_name} meta={ouverte ? `${ACTION_LABEL[ouverte.action] || ouverte.action} — ${dateHeure(ouverte.changed_at)} par ${ouverte.changed_by_email || '—'} chez ${ouverte.organisation_nom || '—'}` : ''}>
+        {ouverte && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+            {ouverte.action === 'UPDATE' ? (
+              diffChamps(ouverte).length
+                ? diffChamps(ouverte).map(d => <DrawerRow key={d.champ} mono={false} label={d.champ} value={`${valeurTexte(d.avant)} → ${valeurTexte(d.apres)}`} />)
+                : <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)' }}>Aucun champ suivi n'a changé.</p>
+            ) : (
+              Object.entries(ouverte.new_data || ouverte.old_data || {}).filter(([k]) => !CHAMPS_IGNORES.has(k)).map(([k, v]) => (
+                <DrawerRow key={k} mono={false} label={k} value={valeurTexte(v)} />
+              ))
+            )}
+          </div>
+        )}
+      </Drawer>
+    </>
+  )
+}
+
+const MODES = [
+  { value: 'backoffice', label: 'Back-office' },
+  { value: 'connexions', label: 'Connexions' },
+  { value: 'clients', label: 'Activité clients' },
+]
+
+export default function Activite() {
+  const [mode, setMode] = useState('backoffice')
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-5)' }}>
+      <Tabs value={mode} onChange={setMode} items={MODES} />
+      {mode === 'backoffice' && <JournalBackoffice />}
+      {mode === 'connexions' && <Connexions />}
+      {mode === 'clients' && <ActiviteClients />}
     </div>
   )
 }

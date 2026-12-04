@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useAuth } from '../lib/auth.jsx'
+import { supabase } from '../lib/supabase'
 import { PASSWORD_RULES, passwordValid } from '../lib/password'
 import { Viewport } from '../ds/pumpit/components/core/Viewport.jsx'
 import { Button } from '../ds/pumpit/components/core/Button.jsx'
@@ -40,7 +41,10 @@ export default function Login() {
     try {
       if (mode === 'login') {
         const { error } = await signIn(email, password)
-        if (error) setErr(traduire(error.message))
+        if (error) {
+          setErr(traduire(error.message))
+          supabase.from('connexions_log').insert({ email_tentative: email, succes: false, raison_echec: error.message })
+        }
       } else if (mode === 'forgot') {
         const { error } = await resetPasswordForEmail(email)
         // Message volontairement identique en cas d'erreur « email inconnu » (Supabase ne la

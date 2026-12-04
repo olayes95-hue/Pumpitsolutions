@@ -98,7 +98,15 @@ export function AuthProvider({ children }) {
       if (event === 'SIGNED_IN') localStorage.setItem(SIGNIN_KEY, String(Date.now()))
       if (event === 'SIGNED_OUT') { localStorage.removeItem(SIGNIN_KEY); setRecovery(false) }
       if (event === 'PASSWORD_RECOVERY') setRecovery(true)
-      setTimeout(() => { loadProfile(newUserId, { silent }) }, 0)
+      // !silent : une vraie nouvelle connexion, pas un resync silencieux du SDK (même identité
+      // qu'avant, ex. retour d'onglet) — sinon le journal de connexions (back-office, demande
+      // utilisateur) se remplirait d'entrées qui ne sont pas de vraies connexions. Reporté dans
+      // ce même setTimeout que loadProfile, pour la même raison (pas de réseau pendant que le
+      // SDK tient son verrou interne).
+      setTimeout(() => {
+        loadProfile(newUserId, { silent })
+        if (event === 'SIGNED_IN' && !silent) supabase.from('connexions_log').insert({ user_id: newUserId, email_tentative: s.user.email, succes: true })
+      }, 0)
     })
     return () => { clearTimeout(timeout); sub.subscription.unsubscribe() }
   }, [])
