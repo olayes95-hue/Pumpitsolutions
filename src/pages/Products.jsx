@@ -197,7 +197,11 @@ export default function Products() {
   }
 
   const pending = list.filter(p => p.statut === 'en_attente')
+  // Essence/Gasoil restent gérés par les deux champs dédiés ci-dessous (settings.essence_*/
+  // gasoil_*) — le catalogue carburant générique n'affiche que les types supplémentaires
+  // (ex. Super 95), pour ne jamais montrer deux endroits différents pour la même chose.
   const shownAll = list.filter(p => p.categorie === cat && p.statut !== 'en_attente'
+    && (cat !== 'carburant' || !['Essence', 'Gasoil'].includes(p.nom))
     && (!search || (p.nom || '').toLowerCase().includes(search.toLowerCase())))
   const pageCount = Math.max(1, Math.ceil(shownAll.length / pageSize))
   const shown = shownAll.slice((page - 1) * pageSize, page * pageSize)
@@ -277,12 +281,12 @@ export default function Products() {
           <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
             {((peutEditerDirect || peutProposer || peutVoirSeul) ? DISPLAY_CATS : CATS).map(c => <Button key={c} size="sm" tone={cat === c ? 'dark' : 'neutral'} onClick={() => setCat(c)} style={{ textTransform: CAT_LABEL[c] ? 'none' : 'capitalize' }}>{CAT_LABEL[c] || c}</Button>)}
           </div>
-          {peutEditerDirect && cat !== 'carburant' && <Button size="sm" tone="primary" onClick={() => setShowAddForm(s => !s)}>{showAddForm ? 'Annuler' : '+ Nouveau produit'}</Button>}
+          {peutEditerDirect && <Button size="sm" tone="primary" onClick={() => setShowAddForm(s => !s)}>{showAddForm ? 'Annuler' : (cat === 'carburant' ? '+ Autre type de carburant' : '+ Nouveau produit')}</Button>}
         </div>
-        {peutEditerDirect && cat !== 'carburant' && showAddForm && (
+        {peutEditerDirect && showAddForm && (
           <form onSubmit={add} style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap', alignItems: 'end', marginTop: 'var(--sp-4)', padding: 'var(--sp-4)', background: 'var(--brume)', borderRadius: 'var(--radius-1)' }}>
             <Field label="Nouveau produit" style={{ flex: '2 1 200px' }}>
-              <Input value={nf.nom} onChange={e => setNf({ ...nf, nom: e.target.value })} placeholder={cat === 'superette' ? 'ex : Eau 1,5L' : 'nom'} />
+              <Input value={nf.nom} onChange={e => setNf({ ...nf, nom: e.target.value })} placeholder={cat === 'superette' ? 'ex : Eau 1,5L' : cat === 'carburant' ? 'ex : Super 95' : 'nom'} />
             </Field>
             <Field label="Prix achat" style={{ flex: '1 1 100px' }}>
               <Input numeric value={nf.prix_achat} onChange={e => setNf({ ...nf, prix_achat: e.target.value })} />
@@ -301,7 +305,7 @@ export default function Products() {
         )}
       </Panel>
 
-      {cat === 'carburant' ? (
+      {cat === 'carburant' && (
         settings && <Panel title="Carburant">
           {lectureSeule && (
             <AlertBanner tone="info" title="Lecture seule" style={{ marginBottom: 'var(--sp-4)' }}>
@@ -335,7 +339,8 @@ export default function Products() {
             {!lectureSeule && <Button type="submit" tone="primary" style={{ alignSelf: 'flex-start' }}>Enregistrer</Button>}
           </form>
         </Panel>
-      ) : (<>
+      )}
+      {(<>
       {peutEditerDirect && pending.length > 0 && (
         <Panel title="Produits à valider" meta={`${pending.length}`} status="warn" flush>
           <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 'var(--sp-4) var(--gutter-panel) 0' }}>
@@ -353,7 +358,7 @@ export default function Products() {
         </Panel>
       )}
 
-      <Panel title={cat} meta={`${shownAll.length}`} flush>
+      <Panel title={cat === 'carburant' ? 'Autres types de carburant' : cat} meta={`${shownAll.length}`} flush>
         <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'center', padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
           <Input size="sm" value={search} onChange={e => setSearch(e.target.value)} placeholder="Rechercher un produit…" style={{ flex: '1 1 220px' }} />
           {peutEditerDirect && dirty.size > 0 && <Button size="sm" tone="dark" disabled={saving} onClick={saveAll}>{saving ? 'Enregistrement…' : `Enregistrer tout (${dirty.size})`}</Button>}
