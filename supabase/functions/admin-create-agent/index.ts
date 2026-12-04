@@ -43,28 +43,36 @@ Deno.serve(async (req) => {
     const { data: created, error: createErr } = await sb.auth.admin.createUser({
       email, email_confirm: true, password: crypto.randomUUID(),
     })
-    let dejaExistant = false
     if (createErr) {
       // Compte déjà existant (ancien client, agent déjà créé puis retiré…) : même résultat que
       // "Rattacher un compte existant" (agent_definir, déjà protégé par agent_can('agents')) —
       // pas besoin que l'admin sache si le compte existait déjà, "Créer un nouvel agent"
       // marche dans les deux cas.
+      //
+      // Faille trouvée en revue de sécurité : NE JAMAIS générer de lien de récupération de mot
+      // de passe ici. Un compte "déjà existant" peut être celui de N'IMPORTE QUI dans toute la
+      // plateforme (le gérant d'un client, par exemple) — rien ne garantit que l'appelant en est
+      // le propriétaire légitime. Renvoyer un lien de réinitialisation permettrait à n'importe
+      // quel agent ayant la permission "agents" de prendre le contrôle d'un compte existant
+      // arbitraire en tapant juste son e-mail, en plus de le rattacher à l'équipe PumpIT. Le
+      // rattachement seul (agent_definir) ne touche jamais au mot de passe — on s'arrête là.
       if (!/already.*registered/i.test(createErr.message)) return json({ error: createErr.message }, 400)
-      dejaExistant = true
       const { error: defErr } = await asCaller.rpc("agent_definir", { p_email: email, p_role: role })
       if (defErr) return json({ error: defErr.message }, 400)
-    } else {
-      // handle_new_user (trigger sur auth.users) vient de rattacher ce compte à une organisation
-      // par défaut et de lui donner le rôle "gerant" — on efface ça : un agent plateforme n'est
-      // rattaché à aucune station ni organisation.
-      const { error: updErr } = await sb.from("profiles").update({
-        organisation_id: null, station_id: null, plateforme_role: role, approved: true,
-      }).eq("id", created.user.id)
-      if (updErr) return json({ error: updErr.message }, 400)
+      return json({ ok: true, deja_existant: true })
     }
 
-    // Lien pour que l'agent choisisse (ou réinitialise) son mot de passe — l'admin le lui
-    // transmet à la main (WhatsApp, email…), pas d'hypothèse sur un fournisseur d'email.
+    // handle_new_user (trigger sur auth.users) vient de rattacher ce compte à une organisation
+    // par défaut et de lui donner le rôle "gerant" — on efface ça : un agent plateforme n'est
+    // rattaché à aucune station ni organisation.
+    const { error: updErr } = await sb.from("profiles").update({
+      organisation_id: null, station_id: null, plateforme_role: role, approved: true,
+    }).eq("id", created.user.id)
+    if (updErr) return json({ error: updErr.message }, 400)
+
+    // Lien pour que l'agent choisisse son mot de passe — UNIQUEMENT ici, un compte tout juste
+    // créé par cet appel (aucune donnée ni accès préexistants à protéger). L'admin le transmet à
+    // la main (WhatsApp, email…), pas d'hypothèse sur un fournisseur d'email.
     // redirectTo = pro.pumpits.fr : SANS ça, le lien renvoie vers l'URL "Site URL" par défaut du
     // projet Supabase (générique, pas forcément configurée) au lieu de l'app — exactement comme
     // resetPasswordForEmail côté app normale (voir lib/auth.jsx), sinon l'événement
@@ -74,7 +82,7 @@ Deno.serve(async (req) => {
     })
     if (linkErr) return json({ error: linkErr.message }, 400)
 
-    return json({ ok: true, deja_existant: dejaExistant, action_link: link.properties?.action_link })
+    return json({ ok: true, deja_existant: false, action_link: link.properties?.action_link })
   } catch (e) {
     return json({ error: String(e) }, 500)
   }
