@@ -1087,9 +1087,10 @@ export default function Submit() {
         {!isPompiste && <Panel>
           <StepHead n="2" title="Ventes carburant (de la veille)" />
           <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)' }}>Ce sont les ventes du jour écoulé. Les litres sont pré-remplis depuis les relevés compteur du matin — vérifie et corrige si besoin, puis sépare Bon / Espèces.</p>
-          <FormSection title={`Essence — ${settings.essence_pv} F/L`}>
+          <FormSection title="Essence">
             <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap' }}>
               <Field label="Litres" style={{ flex: '1 1 140px' }} hint={essCompteur != null ? `Compteurs : ${essCompteur.toLocaleString('fr-FR')} L` : undefined}><Input type="text" inputMode="decimal" numeric {...numProps('ess_litres')} /></Field>
+              <Field label="Prix de vente (F/L)" style={{ flex: '1 1 140px' }} hint="Corrige si le prix a changé ce jour-là."><Input type="text" inputMode="decimal" numeric {...numProps('ess_pu')} /></Field>
               <Field label="Vente à bon" style={{ flex: '1 1 140px' }}><Input type="text" inputMode="decimal" numeric {...numProps('ess_bon')} /></Field>
             </div>
             <Field label="Vente en espèces" style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...numProps('ess_espece')} /></Field>
@@ -1100,9 +1101,10 @@ export default function Submit() {
               </p>
             )}
           </FormSection>
-          <FormSection title={`Gasoil — ${settings.gasoil_pv} F/L`} style={{ marginTop: 'var(--sp-4)' }}>
+          <FormSection title="Gasoil" style={{ marginTop: 'var(--sp-4)' }}>
             <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap' }}>
               <Field label="Litres" style={{ flex: '1 1 140px' }} hint={gasCompteur != null ? `Compteurs : ${gasCompteur.toLocaleString('fr-FR')} L` : undefined}><Input type="text" inputMode="decimal" numeric {...numProps('gas_litres')} /></Field>
+              <Field label="Prix de vente (F/L)" style={{ flex: '1 1 140px' }} hint="Corrige si le prix a changé ce jour-là."><Input type="text" inputMode="decimal" numeric {...numProps('gas_pu')} /></Field>
               <Field label="Vente à bon" style={{ flex: '1 1 140px' }}><Input type="text" inputMode="decimal" numeric {...numProps('gas_bon')} /></Field>
             </div>
             <Field label="Vente en espèces" style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...numProps('gas_espece')} /></Field>
