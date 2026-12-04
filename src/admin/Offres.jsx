@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth.jsx'
-import { fcfa } from '../lib/format'
+import { fcfa, today } from '../lib/format'
 import { ACTIVITES } from '../lib/formules'
 import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
 import { Button } from '../ds/pumpit/components/core/Button.jsx'
@@ -77,8 +77,15 @@ export default function Offres() {
     const maxUsers = nombre(fiche.max_utilisateurs_station)
     if (maxUsers !== null && maxUsers < 1) return fail('Le nombre maximum d\'utilisateurs doit être vide (illimité) ou au moins 1.')
     const pointsForts = String(fiche.points_forts_vitrine_texte || '').split('\n').map(s => s.trim()).filter(Boolean)
+    const promoMensuel = nombre(fiche.promo_mensuel)
+    const promoAnnuel = nombre(fiche.promo_annuel)
+    if ((promoMensuel !== null && promoMensuel < 0) || (promoAnnuel !== null && promoAnnuel < 0)) return fail('Prix promo invalide.')
+    if ((promoMensuel !== null || promoAnnuel !== null) && (!fiche.promo_debut || !fiche.promo_fin)) return fail('Donnez une date de début et de fin pour l\'offre spéciale.')
+    if (fiche.promo_debut && fiche.promo_fin && fiche.promo_fin < fiche.promo_debut) return fail('La date de fin de l\'offre spéciale doit être après la date de début.')
     const champs = { label: fiche.label.trim(), description: String(fiche.description || '').trim() || null, prix_mensuel: prix, ordre: nombre(fiche.ordre) ?? 0, max_utilisateurs_station: maxUsers,
-      points_forts_vitrine: pointsForts, mise_en_avant_vitrine: !!fiche.mise_en_avant_vitrine }
+      points_forts_vitrine: pointsForts, mise_en_avant_vitrine: !!fiche.mise_en_avant_vitrine,
+      promo_mensuel: promoMensuel, promo_annuel: promoAnnuel, promo_debut: fiche.promo_debut || null, promo_fin: fiche.promo_fin || null,
+      promo_label: String(fiche.promo_label || '').trim() || null }
     if (fiche.nouvelle) {
       const key = cleDepuis(fiche.label)
       if (!key) return fail('Nom invalide.')
@@ -121,6 +128,7 @@ export default function Offres() {
                   <span style={{ font: '700 18px/1.2 var(--font-display)' }}>{o.label}</span>
                   {!o.actif && <Badge tone="idle">Désactivée</Badge>}
                   {o.mise_en_avant_vitrine && <Badge tone="ok">Mise en avant (site)</Badge>}
+                  {o.promo_debut && o.promo_fin && o.promo_debut <= today() && o.promo_fin >= today() && (o.promo_mensuel != null || o.promo_annuel != null) && <Badge tone="warn">Promo en cours{o.promo_label ? ` : ${o.promo_label}` : ''}</Badge>}
                 </div>
                 <div><span style={{ font: '800 26px/1.1 var(--font-display)' }}>{Number(o.prix_mensuel) ? fcfa(o.prix_mensuel) : 'Gratuit'}</span>{Number(o.prix_mensuel) ? <span style={{ color: 'var(--text-muted)' }}> / station / mois</span> : null}</div>
                 {o.description && <p style={{ margin: 0, font: '400 14px/1.45 var(--font-ui)', color: 'var(--text-secondary)' }}>{o.description}</p>}
@@ -187,6 +195,24 @@ export default function Offres() {
               <Textarea rows={5} value={fiche.points_forts_vitrine_texte ?? ''} onChange={e => setFiche({ ...fiche, points_forts_vitrine_texte: e.target.value })} placeholder={'ex :\n1 station\nAlertes écart de caisse\nFormation à la prise en main'} />
             </Field>
             <Checkbox label="Mettre en avant sur le site (badge « le plus choisi »)" checked={!!fiche.mise_en_avant_vitrine} onChange={v => setFiche({ ...fiche, mise_en_avant_vitrine: v })} />
+
+            <div style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 'var(--sp-4)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+              <div style={{ font: 'var(--fw-semibold) 14px/1.3 var(--font-ui)' }}>Offre spéciale (promo, affichée sur pumpits.fr)</div>
+              <Field label="Libellé" hint="ex : Offre de lancement"><Input value={fiche.promo_label || ''} onChange={e => setFiche({ ...fiche, promo_label: e.target.value })} /></Field>
+              <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                <Field label="Prix promo mensuel" hint="Laisser vide si pas de promo sur le prix au mois." style={{ flex: '1 1 160px' }}>
+                  <Input numeric inputMode="numeric" suffix="F" value={fiche.promo_mensuel ?? ''} onChange={e => setFiche({ ...fiche, promo_mensuel: e.target.value })} />
+                </Field>
+                <Field label="Prix promo annuel" hint="Laisser vide si pas de promo sur le prix à l'année." style={{ flex: '1 1 160px' }}>
+                  <Input numeric inputMode="numeric" suffix="F" value={fiche.promo_annuel ?? ''} onChange={e => setFiche({ ...fiche, promo_annuel: e.target.value })} />
+                </Field>
+              </div>
+              <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                <Field label="Du" style={{ flex: '1 1 140px' }}><Input type="date" value={fiche.promo_debut || ''} onChange={e => setFiche({ ...fiche, promo_debut: e.target.value })} /></Field>
+                <Field label="Au" style={{ flex: '1 1 140px' }}><Input type="date" value={fiche.promo_fin || ''} onChange={e => setFiche({ ...fiche, promo_fin: e.target.value })} /></Field>
+              </div>
+            </div>
+
             <Button type="submit" tone="primary" style={{ alignSelf: 'flex-start' }}>{fiche.nouvelle ? 'Créer l\'offre' : 'Enregistrer'}</Button>
             {!fiche.nouvelle && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', marginTop: 'var(--sp-5)', paddingTop: 'var(--sp-5)', borderTop: '1px solid var(--border-hairline)' }}>
