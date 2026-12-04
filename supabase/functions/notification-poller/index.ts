@@ -25,6 +25,18 @@ const SENDER_EMAIL = Deno.env.get("BREVO_SENDER_EMAIL") ?? "notifications@pumpit
 const SENDER_NOM = Deno.env.get("BREVO_SENDER_NOM") ?? "PumpIT"
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!)
 
+// Le gateway Supabase (verify_jwt) a déjà vérifié la SIGNATURE du JWT avant que ce code ne
+// tourne — reste à vérifier QUI il représente. Le planificateur (cron.job "notification-poller-
+// 15min", voir pg_cron) appelle déjà avec la clé service_role en Authorization ; un appel avec
+// la clé publique "anon" (exposée dans le bundle front-end) aurait role:"anon", pas
+// "service_role" — rejeté. Pas de secret supplémentaire à poser ni de config Cron à changer.
+function callerRole(req: Request): string | null {
+  const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "")
+  const partie = token.split(".")[1]
+  if (!partie) return null
+  try { return JSON.parse(atob(partie.replace(/-/g, "+").replace(/_/g, "/"))).role ?? null } catch { return null }
+}
+
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS, GET" }
 const json = (o: unknown, status = 200) =>
   new Response(JSON.stringify(o), { status, headers: { ...CORS, "content-type": "application/json" } })
@@ -475,6 +487,11 @@ const HANDLERS: Record<string, (regles: any[]) => Promise<void>> = {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS })
+  // Faille trouvée en revue de sécurité : jusqu'ici, n'importe qui connaissant la clé publique
+  // "anon" pouvait déclencher ce traitement en avance ou en boucle — envois en double, et
+  // surtout les curseurs (notification_cursors) avancent à chaque passage : un déclenchement
+  // prématuré peut faire sauter silencieusement de vraies alertes arrivées juste après.
+  if (callerRole(req) !== "service_role") return json({ error: "Non autorisé." }, 403)
   try {
     const { data: regles } = await sb.from("notification_rules").select("*").eq("actif", true)
     const resultats: Record<string, string> = {}

@@ -19,8 +19,17 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
 const BREVO_API_KEY = Deno.env.get("BREVO_API_KEY")!
 const SENDER_EMAIL = Deno.env.get("BREVO_SENDER_EMAIL") ?? "notifications@pumpit.app"
 const SENDER_NOM = Deno.env.get("BREVO_SENDER_NOM") ?? "PumpIT"
-const CRON_SECRET = Deno.env.get("CRON_SECRET")
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!)
+
+// Même protection que notification-poller : le gateway a déjà vérifié la signature du JWT, reste
+// à vérifier qu'il s'agit bien de la clé service_role (le planificateur l'utilisera en
+// Authorization, voir pg_cron) — pas la clé publique "anon", exposée dans le bundle front-end.
+function callerRole(req: Request): string | null {
+  const token = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "")
+  const partie = token.split(".")[1]
+  if (!partie) return null
+  try { return JSON.parse(atob(partie.replace(/-/g, "+").replace(/_/g, "/"))).role ?? null } catch { return null }
+}
 
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST, OPTIONS, GET" }
 const json = (o: unknown, status = 200) =>
@@ -158,14 +167,10 @@ async function envoyerEmail(email: string, sujet: string, html: string, csv: str
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS })
-  // Le gateway Supabase (verify_jwt) n'exige qu'un JWT SIGNÉ valide pour laisser passer une
-  // requête — la clé publique "anon", déjà exposée dans le bundle front-end, en est un : sans
-  // ce contrôle, n'importe qui pourrait déclencher cette fonction (et avec { force: true },
-  // renvoyer l'export à tous les directeurs, même déjà envoyé, autant de fois qu'il veut). Seul
-  // le planificateur (Cron) connaît CRON_SECRET, posé via `supabase secrets set`.
-  if (!CRON_SECRET || req.headers.get("x-cron-secret") !== CRON_SECRET) {
-    return json({ error: "Non autorisé." }, 403)
-  }
+  // Sans ce contrôle, n'importe qui connaissant la clé publique "anon" pourrait déclencher
+  // cette fonction — et avec { force: true }, renvoyer l'export à tous les directeurs, même déjà
+  // envoyé, autant de fois qu'il veut.
+  if (callerRole(req) !== "service_role") return json({ error: "Non autorisé." }, 403)
   try {
     const body = await req.json().catch(() => ({}))
     const force = !!body.force
