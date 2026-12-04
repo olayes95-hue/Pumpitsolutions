@@ -15,12 +15,13 @@ const Offres = lazy(() => import('./Offres.jsx'))
 const Compta = lazy(() => import('./Compta.jsx'))
 const Agents = lazy(() => import('./Agents.jsx'))
 const Notifications = lazy(() => import('./Notifications.jsx'))
+const Activite = lazy(() => import('./Activite.jsx'))
 
 // Back-office PumpIT : l'espace de l'exploitant de la plateforme, séparé de l'application
 // des clients. Ici on ne voit pas « un client » mais tous : supervision, abonnements,
 // factures, assistance. Accès réservé à l'administrateur de la plateforme (contrôlé dans
 // App.jsx pour l'affichage, et par la base pour chaque donnée).
-const ROLE_LABEL = { super_admin: 'Super administrateur', support: 'Support', comptable: 'Comptable', commercial: 'Commercial' }
+const ROLE_LABEL = { super_admin: 'Super administrateur', admin: 'Administrateur', support: 'Support', comptable: 'Comptable', commercial: 'Commercial' }
 
 // Chaque rubrique demande une permission : un agent ne voit que ce que son rôle autorise.
 // La base applique les mêmes permissions à chaque lecture et à chaque action.
@@ -32,6 +33,7 @@ const NAV = [
   { to: '/admin/comptabilite', perm: 'facturation', icon: 'wallet', label: 'Comptabilité', court: 'Compta', el: <Compta /> },
   { to: '/admin/assistance', perm: 'assistance', icon: 'message-circle', label: 'Assistance', court: 'Aide', el: <Inbox /> },
   { to: '/admin/equipe', perm: 'agents', icon: 'shield-check', label: 'Équipe PumpIT', court: 'Équipe', el: <Agents /> },
+  { to: '/admin/activite', perm: 'agents', icon: 'history', label: 'Journal d\'activité', court: 'Activité', el: <Activite /> },
   { to: '/admin/notifications', perm: 'notifications', icon: 'bell', label: 'Notifications', court: 'Notifs', el: <Notifications /> },
   { to: '/admin/reglages', perm: 'reglages', icon: 'settings', label: 'Réglages', court: 'Réglages', el: <Reglages /> },
 ]
