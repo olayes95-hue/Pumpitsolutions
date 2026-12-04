@@ -65,7 +65,13 @@ Deno.serve(async (req) => {
 
     // Lien pour que l'agent choisisse (ou réinitialise) son mot de passe — l'admin le lui
     // transmet à la main (WhatsApp, email…), pas d'hypothèse sur un fournisseur d'email.
-    const { data: link, error: linkErr } = await sb.auth.admin.generateLink({ type: "recovery", email })
+    // redirectTo = pro.pumpits.fr : SANS ça, le lien renvoie vers l'URL "Site URL" par défaut du
+    // projet Supabase (générique, pas forcément configurée) au lieu de l'app — exactement comme
+    // resetPasswordForEmail côté app normale (voir lib/auth.jsx), sinon l'événement
+    // PASSWORD_RECOVERY n'est jamais détecté et l'écran "nouveau mot de passe" ne s'affiche pas.
+    const { data: link, error: linkErr } = await sb.auth.admin.generateLink({
+      type: "recovery", email, options: { redirectTo: "https://pro.pumpits.fr" },
+    })
     if (linkErr) return json({ error: linkErr.message }, 400)
 
     return json({ ok: true, deja_existant: dejaExistant, action_link: link.properties?.action_link })
