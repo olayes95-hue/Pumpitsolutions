@@ -477,7 +477,7 @@ export default function Submit() {
   // v_ventes_mensuelles.commission_carburant, pour que cette estimation du jour ne diverge pas
   // de ce qui remontera au Point financier.
   const margeBonEff = current?.marge_bon != null ? N(current.marge_bon) : N(settings.marge_unitaire)
-  const litresBonCalc = (N(f.ess_pu) > 0 ? N(f.ess_bon) / N(f.ess_pu) : 0) + (N(f.gas_pu) > 0 ? N(f.gas_bon) / N(f.gas_pu) : 0)
+  const litresBonCalc = (N(settings.essence_pv) > 0 ? N(f.ess_bon) / N(settings.essence_pv) : 0) + (N(settings.gasoil_pv) > 0 ? N(f.gas_bon) / N(settings.gasoil_pv) : 0)
   const litresEspeceCalc = Math.max((N(f.ess_litres) + N(f.gas_litres)) - litresBonCalc, 0)
   const marge = litresBonCalc * margeBonEff + litresEspeceCalc * N(settings.marge_unitaire)
   const show = (m) => showAll || moment === m
@@ -541,9 +541,9 @@ export default function Submit() {
   // Litres/Prix/Bon/Espèces sont 4 champs saisis indépendamment — rien ne garantit que
   // Bon + Espèces corresponde à Litres × Prix/L. Vérification en temps réel, non bloquante
   // (juste un repère visuel), pour repérer une saisie incohérente avant l'envoi.
-  const essAttendu = N(f.ess_litres) * N(f.ess_pu)
+  const essAttendu = N(f.ess_litres) * N(settings.essence_pv)
   const essDeclare = N(f.ess_bon) + N(f.ess_espece)
-  const gasAttendu = N(f.gas_litres) * N(f.gas_pu)
+  const gasAttendu = N(f.gas_litres) * N(settings.gasoil_pv)
   const gasDeclare = N(f.gas_bon) + N(f.gas_espece)
   const achatsOpen = openAchats ?? (deliveries.length > 0)
   const depensesOpen = openDepenses ?? (expenses.length > 0)
@@ -1087,30 +1087,28 @@ export default function Submit() {
         {!isPompiste && <Panel>
           <StepHead n="2" title="Ventes carburant (de la veille)" />
           <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)' }}>Ce sont les ventes du jour écoulé. Les litres sont pré-remplis depuis les relevés compteur du matin — vérifie et corrige si besoin, puis sépare Bon / Espèces.</p>
-          <FormSection title="Essence">
+          <FormSection title={`Essence — ${settings.essence_pv} F/L`}>
             <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap' }}>
               <Field label="Litres" style={{ flex: '1 1 140px' }} hint={essCompteur != null ? `Compteurs : ${essCompteur.toLocaleString('fr-FR')} L` : undefined}><Input type="text" inputMode="decimal" numeric {...numProps('ess_litres')} /></Field>
-              <Field label="Prix de vente (F/L)" style={{ flex: '1 1 140px' }} hint="Corrige si le prix a changé ce jour-là."><Input type="text" inputMode="decimal" numeric {...numProps('ess_pu')} /></Field>
               <Field label="Vente à bon" style={{ flex: '1 1 140px' }}><Input type="text" inputMode="decimal" numeric {...numProps('ess_bon')} /></Field>
             </div>
             <Field label="Vente en espèces" style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...numProps('ess_espece')} /></Field>
             {essAttendu > 0 && (
               <p style={{ font: '400 13px/1.4 var(--font-ui)', color: Math.abs(essAttendu - essDeclare) > 1 ? 'var(--state-alarm)' : 'var(--state-ok)', margin: 'var(--sp-2) 0 0' }}>
-                {Math.round(essAttendu).toLocaleString('fr-FR')} L × {N(f.ess_pu)} F = {Math.round(essAttendu).toLocaleString('fr-FR')} F attendu — bon + espèces = {Math.round(essDeclare).toLocaleString('fr-FR')} F
+                {Math.round(essAttendu).toLocaleString('fr-FR')} L × {N(settings.essence_pv)} F = {Math.round(essAttendu).toLocaleString('fr-FR')} F attendu — bon + espèces = {Math.round(essDeclare).toLocaleString('fr-FR')} F
                 {Math.abs(essAttendu - essDeclare) > 1 ? ` (écart ${Math.round(essAttendu - essDeclare).toLocaleString('fr-FR')} F)` : ' ✓'}
               </p>
             )}
           </FormSection>
-          <FormSection title="Gasoil" style={{ marginTop: 'var(--sp-4)' }}>
+          <FormSection title={`Gasoil — ${settings.gasoil_pv} F/L`} style={{ marginTop: 'var(--sp-4)' }}>
             <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap' }}>
               <Field label="Litres" style={{ flex: '1 1 140px' }} hint={gasCompteur != null ? `Compteurs : ${gasCompteur.toLocaleString('fr-FR')} L` : undefined}><Input type="text" inputMode="decimal" numeric {...numProps('gas_litres')} /></Field>
-              <Field label="Prix de vente (F/L)" style={{ flex: '1 1 140px' }} hint="Corrige si le prix a changé ce jour-là."><Input type="text" inputMode="decimal" numeric {...numProps('gas_pu')} /></Field>
               <Field label="Vente à bon" style={{ flex: '1 1 140px' }}><Input type="text" inputMode="decimal" numeric {...numProps('gas_bon')} /></Field>
             </div>
             <Field label="Vente en espèces" style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...numProps('gas_espece')} /></Field>
             {gasAttendu > 0 && (
               <p style={{ font: '400 13px/1.4 var(--font-ui)', color: Math.abs(gasAttendu - gasDeclare) > 1 ? 'var(--state-alarm)' : 'var(--state-ok)', margin: 'var(--sp-2) 0 0' }}>
-                {Math.round(gasAttendu).toLocaleString('fr-FR')} L × {N(f.gas_pu)} F = {Math.round(gasAttendu).toLocaleString('fr-FR')} F attendu — bon + espèces = {Math.round(gasDeclare).toLocaleString('fr-FR')} F
+                {Math.round(gasAttendu).toLocaleString('fr-FR')} L × {N(settings.gasoil_pv)} F = {Math.round(gasAttendu).toLocaleString('fr-FR')} F attendu — bon + espèces = {Math.round(gasDeclare).toLocaleString('fr-FR')} F
                 {Math.abs(gasAttendu - gasDeclare) > 1 ? ` (écart ${Math.round(gasAttendu - gasDeclare).toLocaleString('fr-FR')} F)` : ' ✓'}
               </p>
             )}
