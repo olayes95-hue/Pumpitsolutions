@@ -1,403 +1,371 @@
-# Spécifications fonctionnelles — Application de gestion de station-service
+# Spécifications fonctionnelles — PumpIT Pro
 
-> Document dérivé **intégralement de la lecture du code source** (`src/` React + Vite, `supabase/*.sql`, Edge Function `ocr-bordereau`). Chaque règle énoncée correspond à un comportement effectivement implémenté. Les points non évidents (réconciliation par période, anti-coulage cuve, produits « en attente ») sont explicités. Les incohérences ou limites relevées dans le code sont signalées en fin de document et au fil de l'eau.
+> Document dérivé de la lecture du code source (`src/`, `supabase/*.sql`), des Edge Functions, et des données réelles de production (tables `permissions`, `roles`, `role_permissions`, `plateforme_roles`, `formules`, `notification_rules`, `v_alerts`). Chaque règle énoncée correspond à un comportement effectivement implémenté et vérifié. Révision majeure : le document précédent décrivait une version mono-tenant à 2 stations ; PumpIT Pro est aujourd'hui un **SaaS multi-tenant, multi-pays, multi-offres**, avec un back-office PumpIT distinct de l'application cliente.
 
 ---
 
-## 1. Introduction & objectif
+## 1. Vue d'ensemble et positionnement produit
 
-### 1.1 Contexte
+### 1.1 Problème résolu
 
-L'entreprise exploite deux stations-service au Bénin : **Beaurivage** (station n°1) et **Vedoko** (station n°2). Le suivi quotidien de l'exploitation (ventes, caisse, stocks, versements en banque) était auparavant assuré de façon informelle **via WhatsApp** : messages, photos de bordereaux et de compteurs envoyés au fil de la journée, sans structure ni contrôle.
+Une station-service multi-pôles (carburant, gaz, lubrifiant, souvent supérette) gérée à distance par un propriétaire non présent au quotidien expose une zone de risque classique : le suivi de caisse, de stock et de versements repose sur la mémoire et la bonne foi du personnel de terrain (gérant, pompiste, vendeuse), sans preuve ni contrôle croisé. Les angles morts typiques : versements jamais réellement arrivés en banque, écarts de compteur carburant non détectés (coulage, vol), pertes de livraison invisibles, stock gaz/lubrifiant non fiable.
 
-Cette application web remplace ce suivi WhatsApp par un **outil structuré, multi-station, avec pistes d'audit et détection automatique d'anomalies**. Elle vise trois objectifs :
+PumpIT Pro remplace ce suivi informel par un outil structuré avec **pistes d'audit, preuves photo et détection automatique d'anomalies**, porté par trois promesses :
+1. **Voir sa caisse en temps réel** (stock cuve, bons en cours, écart de versement).
+2. **Être alerté avant que ça devienne un problème** (anti-coulage, écart compteur, perte de livraison hors seuil, versement manquant).
+3. **Ne plus dépendre de la mémoire du gérant** (historique exhaustif, photos-preuves, journal d'audit immuable).
 
-1. **Fiabiliser la saisie** du « point du jour » (ventes carburant/gaz/lubrifiant/supérette, compteurs, stocks) par le personnel de station, avec **preuves photo obligatoires**.
-2. **Contrôler la remontée de l'argent** : rapprocher les recettes espèces déclarées, les dépenses, les versements en banque (avec photo de bordereau) et le relevé bancaire réel.
-3. **Piloter** : tableau de bord, prévision de réapprovisionnement carburant, point financier mensuel, alertes anti-fraude et anti-coulage.
+### 1.2 Nature technique (résumé — voir SPECIFICATIONS_TECHNIQUES.md pour le détail)
 
-### 1.2 Nature technique
+- **Frontend** : React 18 + Vite, routage `react-router-dom`, graphiques `Recharts`, design system interne (`src/ds/pumpit`). Interface entièrement en français, mobile-first.
+- **Backend** : Supabase (PostgreSQL + Auth + Storage + Row Level Security). La logique métier (métriques, alertes, réconciliation, prévisions, commissions) est portée côté base par des vues SQL (`v_*`), des fonctions `SECURITY DEFINER` et des triggers — jamais recalculée silencieusement côté client sans que la base fasse foi.
+- **Deux applications distinctes, un seul code** :
+  - **Frontoffice** (`src/pages/*`, routes `/…`) : utilisé par le personnel d'une station cliente (gérant, pompiste, vendeuse, directeur, comptable, et l'administrateur du client).
+  - **Back-office PumpIT** (`src/admin/*`, routes `/admin/…`) : utilisé par l'équipe PumpIT elle-même (vente, support, comptabilité, supervision technique) pour piloter l'ensemble des clients.
+- **Multi-tenant** : chaque client (`organisations`) est cloisonné par Row Level Security — aucune requête, même mal formée côté client, ne peut faire fuiter les données d'un autre client (voir §7 des spécifications techniques pour la preuve par le modèle de sécurité).
+- **Multi-pays** : chaque client a un pays, une devise d'affichage et un taux d'impôt sur les résultats propres (§6).
+- **Multi-offres** : chaque **station** (pas seulement chaque client) a sa propre offre commerciale, qui détermine les fonctions et activités visibles (§4).
 
-- **Frontend** : React (Vite), routage `react-router-dom`, graphiques `Recharts`. Interface **entièrement en français**, pensée **mobile-first** (saisie au téléphone sur le terrain).
-- **Backend** : **Supabase** (PostgreSQL, Auth, Storage, Row Level Security). La logique métier lourde (métriques, alertes, réconciliation, prévisions) est portée par des **vues SQL** (`v_*`) et des triggers, pas par le client.
-- **IA** : une Edge Function `ocr-bordereau` lit le montant d'un bordereau de versement par vision (API Anthropic) et le compare au montant déclaré.
-- **Stockage photos** : bucket Supabase Storage nommé `bordereaux`. Toutes les images sont **compressées côté client avant envoi** (redimension max 1600 px, JPEG qualité 0,7).
+### 1.3 Historique du produit
+
+L'application a démarré en usage interne mono-tenant (2 stations réelles, Beaurivage et Vedoko, migrées depuis un suivi WhatsApp informel) avant de devenir, par une refonte multi-tenant (migration v96), un produit vendable à d'autres stations. Le back-office PumpIT (gestion des clients, offres, facturation, statistiques, support) a été construit dans un second temps pour permettre cette commercialisation sans toucher à l'exploitation réelle en cours.
 
 ---
 
 ## 2. Glossaire
 
-| Terme | Définition (telle qu'utilisée dans le code) |
+| Terme | Définition |
 |---|---|
-| **Point du jour / Point journalier** | Enregistrement quotidien d'exploitation d'une station (table `daily_reports`). Une seule ligne par couple (station, date). |
-| **Moment** | Sous-partie de la journée de saisie : **Matin (8h)** = stock + relevés d'ouverture ; **16 h** = ventes de la veille + relevés 16 h (obligatoires) ; **Soir** = achats, dépenses, versements. |
-| **Bon** | Vente de carburant réglée **par bon** (crédit client, non encaissée en espèces). Suivie séparément de l'espèce. Le **cumul des bons en cours** (`total_bon_cumul`) est un encours. |
-| **Espèce** | Recette encaissée en liquide. C'est l'espèce (pas le bon) qui doit être versée en banque. |
-| **Versement / Bordereau** | Dépôt d'espèces en banque (table `deposits`), justifié par la **photo du bordereau**. Un versement porte sur un **pôle** et couvre une **période** (`periode_debut` → `periode_fin`). |
-| **Pôle** | Source de la recette : `carburant`, `gaz`, `lubrifiant`, `gaz_lubrifiant`, `superette`. Pour la réconciliation, ils sont regroupés en 3 **groupes** : `carburant`, `gaz_lub` (gaz + lubrifiant + gaz_lubrifiant), `superette`. |
-| **Cuve** | Réservoir de carburant enterré. Le **niveau cuve** (litres) est déclaré chaque matin et mis à jour à chaque réception (cuve avant / cuve après dépotage). |
-| **Compteur (index)** | Totalisateur de volume d'une pompe. 8 pompes : E1–E4 (essence), G1–G4 (gasoil). Relevés **à l'ouverture** (`*_m`) et **à 16 h** (contrôle). |
-| **Coulage** | Perte de volume en cuve inexpliquée (fuite, vol). Détecté par l'écart entre la cuve déclarée et la cuve « attendue » (alerte `ECART_STOCK`). |
-| **ANM** | Agence Nationale de Métrologie. Contrôles inopinés de conformité des pompes (prélèvement, retour en cuve, conformité). |
-| **Coût de revient / COGS** | Coût des marchandises vendues. Pour la supérette (suivie en valeur), estimé à `recette × (1 − taux_superette%)`. |
-| **Marge unitaire carburant** | Marge FCFA par litre (par défaut **25 F/L**), base de la commission carburant. |
-| **Perte livraison** | Écart entre litres commandés et litres réellement reçus en cuve. Au-delà du seuil toléré (`taux_perte_acceptable`, défaut **5 %**), elle est « non acceptable ». |
+| **Client / organisation** | Une entreprise cliente de PumpIT, pouvant posséder une ou plusieurs stations. Unité de facturation et de cloisonnement des données. |
+| **Station** | Un point de vente physique. Porte sa propre offre, ses propres réglages (prix, seuils, machines). |
+| **Point du jour** | Enregistrement quotidien d'exploitation d'une station (table `daily_reports`). Une ligne par couple (station, date). |
+| **Moment** | Sous-partie de la journée de saisie : **Matin** (stock + relevés d'ouverture), **16 h** (ventes de la veille + relevés de contrôle, obligatoires), **Soir** (achats, dépenses, versements). |
+| **Bon** | Vente réglée par bon (crédit client, non encaissée en espèces immédiatement). Distincte de l'espèce dans tous les calculs de réconciliation et de commission. |
+| **Espèce** | Recette encaissée en liquide — c'est elle, et seulement elle, qui doit être versée en banque. |
+| **Versement / Bordereau** | Dépôt d'espèces en banque, justifié par une photo. Porte sur un **pôle** et couvre une **période** (`periode_debut` → `periode_fin`) : un versement peut regrouper plusieurs jours. |
+| **Pôle** | Source de recette : `carburant`, `gaz`, `lubrifiant`, `gaz_lubrifiant`, `superette`. Regroupés en 3 groupes pour la réconciliation : `carburant`, `gaz_lub`, `superette`. |
+| **Machine / pompe** | Unité de distribution de carburant. Chaque machine a deux côtés, chacun associé à un type de carburant (`station_machines`) — voir §6. |
+| **Compteur / index** | Totalisateur de volume d'une pompe. Relevé à l'ouverture et à 16 h, avec photo. |
+| **Coulage** | Perte de volume en cuve inexpliquée (fuite, vol). Détecté par écart entre cuve déclarée et cuve attendue. |
+| **Marge unitaire carburant** | Marge en F/L retenue par la station sur les ventes en espèces (réglage par organisation). La vente à bon a sa propre marge, souvent réduite (`marge_bon`), une partie repartant à la maison mère. |
+| **Perte livraison** | Écart entre quantité commandée et quantité réellement reçue en cuve/stock. Tolérée jusqu'à un seuil paramétrable (`taux_perte_acceptable`, défaut 5 %). |
+| **Essai** | Période gratuite accordée à un nouveau client avant facturation, avec une offre et une durée paramétrables par PumpIT. |
+| **Agent PumpIT** | Membre de l'équipe PumpIT ayant un accès au back-office (`plateforme_role` : super administrateur, administrateur, commercial, support, comptable). |
+| **Résultat client** | Produits moins charges d'un client (ou d'une station), calculé selon la même formule que le Point financier — utilisé en interne pour le pilotage du portefeuille. |
 
 ---
 
-## 3. Rôles & permissions
+## 3. Utilisateurs et rôles
 
-### 3.1 Les quatre rôles
+### 3.1 Deux populations distinctes
 
-Le rôle est porté par `profiles.role` et lu dans `src/lib/auth.jsx` (`isAdmin`, `isPompiste`, `isVendeuse`, sinon **gérant** par défaut). À l'inscription, un compte est créé automatiquement en rôle **`gérant`** (trigger `handle_new_user`). Seul un admin peut changer un rôle (trigger `prevent_role_change` + RLS).
+PumpIT distingue strictement :
+- Les **comptes clients** (`profiles.organisation_id` renseigné) : personnel d'une station ou direction d'un client, accès au **frontoffice** uniquement, cloisonné à leur organisation.
+- Les **agents PumpIT** (`profiles.plateforme_role` renseigné, `organisation_id` nul) : équipe interne, accès au **back-office**, jamais aux données d'exploitation d'un client au sens strict (sauf ouverture explicite et tracée — voir §5.9).
 
-- **admin** (direction) : accès total, toutes stations, tout le pilotage/finance/administration.
-- **gérant** : exploitation d'**une** station (celle de `profiles.station_id`). Saisie complète du point, commandes, contrôles, stock.
-- **pompiste** : saisit uniquement **compteurs, stock et photos**. Pas d'accès aux ventes, versements, dépenses, commandes.
-- **vendeuse** : saisit uniquement les **ventes de la supérette** (par produit) et voit le **stock supérette**.
+### 3.2 Rôles côté client (frontoffice)
 
-### 3.2 Périmètre station (RLS)
+Le rôle est porté par `profiles.role`. Deux rôles historiques (**pompiste**, **vendeuse**) et le rôle **admin** restent câblés en dur dans le code (comportement spécifique non négociable) ; **gérant**, **directeur**, **comptable**, ou tout rôle additionnel créé par le client lui-même (écran Rôles, sous Stations & équipe) passent par une matrice de permissions configurable (`role_permissions`).
 
-Deux fonctions SQL `security definer` cadrent l'accès :
-- `is_admin()` → l'utilisateur est admin ;
-- `my_station()` → `profiles.station_id` de l'utilisateur.
+Rôles réellement en place aujourd'hui (table `roles`) :
 
-Règle générale des politiques RLS : **admin voit/écrit tout ; les autres sont limités à leur station** (`station_id = my_station()`). Côté frontend, le sélecteur de station (`StationPicker`) n'est un menu déroulant **que pour l'admin** ; les autres voient leur station figée.
-
-### 3.3 Matrice rôle × page (dérivée de `App.jsx` — nav + gardes de routes)
-
-| Page (route) | admin | gérant | pompiste | vendeuse |
-|---|:---:|:---:|:---:|:---:|
-| **Saisie du jour** `/saisie` | ✅ (complet) | ✅ (complet) | ✅ (compteurs/stock/photos) | ✅ (supérette uniquement) |
-| **Aide** `/aide` | ✅ | ✅ | ✅ | ✅ |
-| **Stock & mouvements** `/stock` | ✅ (valorisation, sorties, journal) | ✅ | ✅ | ✅ (supérette) |
-| **Commandes** `/commandes` | ✅ | ✅ | ⛔ (redirigé /saisie) | ➖ (pas de lien ; route non gardée) |
-| **Contrôles ANM** `/controles` | ✅ | ✅ | ➖ (pas de lien) | ➖ (pas de lien) |
-| **Tableau de bord** `/tableau` | ✅ | ⛔ | ⛔ | ⛔ |
-| **Historique des points** `/historique` | ✅ | ⛔ | ⛔ | ⛔ |
-| **Saisies & photos** `/saisies` | ✅ | ⛔ | ⛔ | ⛔ |
-| **Alertes** `/alertes` | ✅ | ⛔ | ⛔ | ⛔ |
-| **Point financier** `/finance` | ✅ | ⛔ | ⛔ | ⛔ |
-| **Rapprochement** `/rapprochement` | ✅ | ⛔ | ⛔ | ⛔ |
-| **Vérif bordereaux (OCR)** `/verif-photos` | ✅ | ⛔ | ⛔ | ⛔ |
-| **Journal d'audit** `/audit` | ✅ | ⛔ | ⛔ | ⛔ |
-| **Produits & prix** `/produits` | ✅ | ⛔ | ⛔ | ⛔ |
-| **Fournisseurs** `/fournisseurs` | ✅ | ⛔ | ⛔ | ⛔ |
-| **Stations & équipe** `/stations` | ✅ | ⛔ | ⛔ | ⛔ |
-
-Légende : ✅ accessible ; ⛔ garde de route redirigeant vers `/saisie` (ou `/tableau` pour l'admin) ; ➖ pas de lien de navigation (accès théorique par URL non bloqué — voir §9).
-
-**Page d'atterrissage** (`*`) : admin → `/tableau` ; vendeuse → `/stock` ; autres → `/saisie`.
-
-### 3.4 Permissions d'écriture notables (RLS)
-
-- **Verrouillage du passé** (`daily_reports`) : le gérant ne peut **modifier** que les points dont `report_date >= current_date − 2` et **insérer** que si `report_date >= current_date − 7`. L'admin n'a aucune limite. (Le frontend verrouille aussi tout jour de plus de 2 jours pour gérant/pompiste.)
-- **Suppressions financières** (`deposits`, `expenses`, `deliveries`) : **admin uniquement** (ou le créateur pour certaines, selon la migration).
-- **Le pompiste** ne peut insérer ni versement, ni dépense, ni achat, ni commande (`my_role() <> 'pompiste'` dans les politiques d'insert).
-- **Produits proposés** : tout authentifié peut **insérer un produit uniquement avec `statut = 'en_attente'`** ; seul l'admin le fait passer à `valide`.
-- **Journal d'audit** (`audit_log`) : lecture **admin seule**, aucune écriture applicative (alimenté par trigger), immuable.
-- **Charges, lignes bancaires, masquage d'alertes** : **admin uniquement**.
-
----
-
-## 4. Parcours par rôle
-
-### 4.1 Gérant (au quotidien)
-1. **Matin (8h)** : ouvre *Saisie du jour*, onglet Matin → saisit le stock cuve (essence/gasoil), les **relevés d'ouverture** des 8 pompes **avec photo de chaque index**, le stock de bouteilles de gaz et de lubrifiants. Envoie.
-2. **16 h** : onglet 16 h → saisit les **ventes carburant de la veille** (litres, prix, séparation Bon/Espèce), les **relevés 16 h obligatoires** (8 index + photos), les bouteilles de gaz vendues et les recettes espèces gaz/supérette/lubrifiant, le cumul des bons.
-3. **Réception carburant** (à tout moment) : si une commande est arrivée, la réceptionne (litres reçus, cuve avant/après, photo).
-4. **Soir** : achats hors carburant (fournisseur), **dépenses** (montant + motif + photo justificatif), **versement** en banque (pôle, montant, **période concernée**, photo bordereau). Vérifie le récapitulatif À verser / Versé / Écart et envoie.
-5. Propose des **commandes** de réapprovisionnement, enregistre les **contrôles ANM**, met à jour le **stock** (livraisons hors carburant, corrections d'inventaire).
-
-### 4.2 Vendeuse
-- Accède directement au **stock supérette** (page d'atterrissage) et à la **Saisie du jour** réduite à la supérette : choisit un produit du catalogue (validé), saisit **quantité** et **prix de vente**, ligne par ligne. Peut **proposer un produit absent** (créé « en attente », à valider par l'admin). Le total alimente `superette_espece` du point du jour.
-
-### 4.3 Pompiste
-- Saisie du jour limitée aux **compteurs (matin + 16 h), stock cuve/gaz/lubrifiant et photos**. Les blocs ventes carburant, gaz vendu, achats, dépenses et versements sont masqués. Peut ajouter des entrées/corrections de **stock**. Pas de commandes ni de contrôles.
-
-### 4.4 Admin (direction)
-- **Pilotage** : tableau de bord (stock temps réel, autonomie, prévision de commande, KPI mensuels, réconciliation mensuelle), historique détaillé des points, consultation des saisies & photos, gestion des alertes.
-- **Finance** : point financier mensuel (compte de résultat, charges, pertes livraison), rapprochement bancaire, vérification OCR des bordereaux.
-- **Administration** : journal d'audit, catalogue produits & prix (dont validation des produits proposés), fournisseurs, stations, équipe (rôles/rattachement), prix & marges, références lubrifiant.
-- Peut **corriger n'importe quelle journée** (pas de verrouillage), **valider/refuser** les commandes, **valider** les produits proposés, **supprimer** les données financières.
-
----
-
-## 5. Spécification par module / page
-
-> Convention : `daily_reports` = point du jour ; les montants sont en FCFA. Les nombres saisis sont normalisés « à la française » (`numFR` : point = séparateur de milliers ignoré, virgule = décimale). L'affichage monétaire arrondit et suffixe « F ».
-
-### 5.1 Login (`/`, `src/pages/Login.jsx`)
-- **Objectif** : authentification Supabase (email + mot de passe) ou création de compte.
-- **Saisie** : email, mot de passe (min. 6 caractères), + nom complet en mode inscription.
-- **Règles** : à l'inscription, profil créé automatiquement en rôle **gérant** ; l'admin ajuste ensuite rôle et station. Messages d'erreur traduits en français (identifiants incorrects, email déjà utilisé, email non confirmé).
-- Tant que la session n'est pas chargée : écran « Chargement… ». Sans session : écran de connexion.
-
-### 5.2 Saisie du jour (`/saisie`, `src/pages/Submit.jsx`) — module central
-- **Objectif** : saisir le point du jour d'une station pour une date, découpé par **moment** (Matin / 16 h / Soir) avec option « Tout afficher (avancé) ». Le moment par défaut dépend de l'heure (< 12 h matin, < 18 h 16 h, sinon soir).
-- **Sélection** : date (max = aujourd'hui). L'ouverture avec `?date=…` (depuis Historique/Saisies) affiche tout.
-
-**Données saisies / affichées selon le moment :**
-
-- **Matin** : stock cuve essence/gasoil (litres) ; **relevés d'ouverture** `e1_m…g4_m` (chacun avec bouton 📷) ; **stock bouteilles gaz** 3/6/12/38 kg (stepper − / +) ; **stock lubrifiants** par référence (JSON `lubrifiant_stock`).
-- **16 h** : ventes carburant de la veille — essence & gasoil : litres, prix/L (pré-remplis depuis `settings`), **vente à bon**, **vente en espèces** ; **marge carburant estimée** affichée = (litres essence + gasoil) × marge unitaire. **Relevés 16 h** `e1…g4` (avec photos) — **obligatoires**. Bouteilles de gaz vendues 3/6/12/38 kg ; espèces gaz / supérette / lubrifiant ; **total des bons en cours (cumul)**.
-- **Soir** : **Achats hors carburant** (`deliveries` : type gaz/lubrifiant/supérette/autre, quantité, unité, coût, fournisseur) ; **Dépenses** (`expenses` : catégorie SBEE/SUPERETTE/CARBURANT/AUTRE, montant, motif, **photo justificatif**) ; **Versements** (`deposits` : pôle, montant, **période du…au…**, **photo bordereau**).
-- **Réception carburant** (bloc affiché dès qu'il existe des commandes `validee`/`lancee`/`partielle`) : indépendant du moment.
-
-**Règles de gestion (validations bloquantes à l'envoi) :**
-1. **Journée verrouillée** : gérant/pompiste ne peuvent envoyer si `date < aujourd'hui − 2 j` (message « seul l'administrateur peut modifier »).
-2. **Relevés 16 h obligatoires** : à l'envoi du moment 16 h, les 8 index `e1…g4` doivent être remplis.
-3. **Photo obligatoire par dépense** (si montant > 0), **par versement** (bordereau), et **période (du…au) obligatoire** avec `periode_debut ≤ periode_fin`.
-4. **Photo obligatoire par compteur saisi** (matin ou 16 h) : un index renseigné sans photo (nouvelle ou déjà enregistrée) bloque l'envoi.
-5. **Réception** : litres reçus > 0, cuve avant **et** après renseignées, **photo obligatoire** (bon/jauge).
-
-**Mécanique d'enregistrement (idempotente par jour) :**
-- `daily_reports` : **upsert** sur `(station_id, report_date)`. Tous les champs numériques passent par `numFR`.
-- `expenses`, `deliveries`, `deposits` : **supprimés puis réinsérés** pour la journée (remplacement complet ⇒ la saisie est ré-éditable). Les photos existantes sont conservées ; les nouvelles sont uploadées (chemins horodatés dans le bucket).
-- Un versement enregistre `deposit_date = periode_fin` (jour de rattachement de la recette).
-- **Photos** : compteurs (`categorie = compteur`, note « libellé — index X »), preuves libres (`categorie = compteur` par défaut), réception (`categorie = reception`).
-- **Supérette en valeur** : à chaque envoi, la sortie « vente » supérette du jour est recalculée = `superette_espece × (1 − taux_superette%)` (coût de revient), insérée en `stock_movements` (type `sortie`, source `vente`). Les anciennes sorties auto gaz/lubrifiant du jour sont supprimées (le stock gaz/lubrifiant est désormais **déclaré**, pas déduit à la vente — voir §6).
-- Une ligne `submissions` (station, date, moment) est insérée à chaque envoi (sert au planificateur de notifications).
-
-**Cas particuliers :**
-- **Réception partielle** : le cumul reçu est recalculé ; la commande passe `recue` si `cumul ≥ commandé − marge`, sinon `partielle`. `cuve_avant` est figée à la 1re réception, `cuve_apres` = dernier niveau ; le stock cuve du jour (`ess_stock`/`gas_stock`) est mis à jour au niveau après réception. Prix d'achat = `settings.essence_pa` / `gasoil_pa`.
-- **Vendeuse** : interface distincte (ventes supérette par produit). Ajout d'un produit hors catalogue → `products` en `statut = 'en_attente'`. Les lignes du jour (`superette_sales`) sont **remplacées** à chaque envoi ; le total met à jour `superette_espece`.
-
-### 5.3 Stock & mouvements (`/stock`, `src/pages/Stock.jsx`)
-- **Objectif** : voir le stock restant gaz/lubrifiant (et valeur supérette), enregistrer les **entrées** (livraisons) et **corrections d'inventaire**, consulter le journal.
-- **Affichage** :
-  - **Admin** : valorisation par catégorie + total (`v_stock_valeur`) ; stock restant gaz/lubrifiant (`v_stock_produits`, dernier comptage déclaré) avec seuil et alerte « bas » ; **Sorties déduites** (`v_sorties_deduites`, analyse) ; **journal des mouvements** filtrable par année/mois avec solde valeur et suppression.
-  - **gérant/pompiste** : stock restant gaz/lubrifiant + liste simple des 15 dernières entrées (sans filtres ni suppression).
-  - **vendeuse** : uniquement supérette.
-- **Actions guidées** (tous) : « J'ai reçu une livraison » (entrée) ou « Corriger après inventaire » (ajustement). Pour gaz/lubrifiant : produit + quantité ; pour supérette : montant (valeur). Enregistrées en `stock_movements`.
-- **Règle clé** : le stock gaz/lubrifiant affiché provient du **dernier relevé déclaré dans la Saisie du jour**, pas d'un cumul de mouvements. Les sorties/ventes ne sont **pas** saisies ici : elles sont **déduites** (voir §6.3).
-
-### 5.4 Commandes (`/commandes`, `src/pages/Orders.jsx`)
-- **Objectif** : gérer le cycle de vie des commandes de réapprovisionnement (carburant, gaz, lubrifiant, supérette).
-- **Proposer** (gérant/admin) : choix de la catégorie.
-  - **Carburant** : commande **simultanée essence + gasoil** — une **commande par produit** créée pour chaque ligne avec quantité > 0. Champs : quantité (L), bons (base), complément chèque + référence. Coût estimé = quantité × prix d'achat (`settings`).
-  - **Gaz / lubrifiant** : une ligne par produit du catalogue, quantité + montant ; mode de paiement (chèque/espèces). **Une commande par produit** avec quantité > 0.
-  - **Supérette** : **une seule commande**, plusieurs articles (`lignes` JSON), mode de paiement + montant total.
-- **Filtres** : par statut (toutes / proposées / validées / lancées / partielles / reçues) et par catégorie.
-- **Actions par statut** :
-  - `proposee` → **Valider** ou **Refuser** (admin seulement) ; sinon « en attente de validation ».
-  - `validee` → **Lancer** (avec date de lancement).
-  - `lancee` / `partielle` → **Réceptionner** (voir §7). Carburant : cuve avant/après + mise à jour du stock cuve dans `daily_reports` ; gaz/lubrifiant/supérette : entrée en `stock_movements`.
-  - Suppression : admin uniquement.
-- **Contrôle perte livraison** (carburant reçu) : livré = cuve après − cuve avant ; perte = commandé − livré ; seuil = commandé × `taux_perte_acceptable%`. Affiche « dans la tolérance » ou « perte non acceptable » (litres au-delà du seuil).
-
-### 5.5 Contrôles ANM (`/controles`, `src/pages/Inspections.jsx`)
-- **Objectif** : tracer les contrôles inopinés (ANM ou autre).
-- **Saisie** : date, organisme (défaut ANM), pompes concernées, litres prélevés, litres retournés en cuve, conformité (oui/non/non précisé), observations, **photo de la fiche**.
-- **Affichage** : historique décroissant avec badge conforme/non conforme et vignette photo. Suppression par l'admin ou le créateur.
-
-### 5.6 Tableau de bord (`/tableau`, `src/pages/Dashboard.jsx`, admin)
-- **Objectif** : pilotage temps réel + mensuel d'une station.
-- **Blocs** :
-  - **Stock temps réel & autonomie** (`v_latest_stock` + `v_stock_forecast`) : cuve essence/gasoil (litres + jours d'autonomie colorés), bons en cours, total bouteilles gaz. Mise à jour **temps réel** (abonnement Realtime sur `daily_reports`).
-  - **Prévision de commande carburant** (`v_reorder`) : stock, conso/jour, autonomie, **délai de livraison calculé** (moyenne réelle lancement→réception, sinon défaut), date de commande conseillée, rupture estimée, badge « commander maintenant » + manque à gagner estimé.
-  - **KPI mensuels** (filtre année/mois, `v_ventes_mensuelles`) : ventes à bon, recettes espèces (% du CA), versé banque, **cash non tracé** (espèces − dépenses − versé), marge carburant, livraisons/achats, nombre d'alertes station.
-  - **Commandes & contrôles ANM** : reçues / total, conformes / non conformes.
-  - **Évolution mensuelle** (barres Recharts : ventes bon / espèces / versé).
-  - **Réconciliation versements par mois** : espèces vs versé, écart, taux de couverture (%).
-
-### 5.7 Historique des points (`/historique`, `src/pages/History.jsx`, admin)
-- **Objectif** : vue tabulaire par jour, avec **réconciliation par groupe de pôle** (carburant / gaz+lub / supérette).
-- **Colonnes par jour** : CA carburant, espèce/versé/écart carburant, CA & versé & écart gaz+lub, CA & versé & écart supérette, bons, présence de photos. Ligne de total.
-- **Règles d'affichage de l'écart** (via `v_pole_recon_jour`) :
-  - Jour de **clôture d'une période** (`nb_cloture > 0`) : écart affiché ; > 1000 F ⇒ rouge, sinon vert ; surplus (écart < −1000) signalé. La recette affichée est la **recette cumulée de la période** (`recette_cloture`), base réelle de l'écart.
-  - Jour **couvert** par une période non encore clôturée : « ✓ inclus » (écart calculé au dernier jour).
-  - Recette non rattachée : « en attente ».
-- Clic sur une ligne → ouvre la Saisie du jour à cette date (l'admin peut modifier).
-
-### 5.8 Saisies & photos (`/saisies`, `src/pages/Entries.jsx`, admin)
-- **Objectif** : consultation détaillée par jour d'un mois, avec **toutes les photos**.
-- **Affichage** : sélection mois (2025/2026), liste des jours ; chaque jour dépliable montre ventes carburant, autres pôles, compteurs (ouverture + 16 h), stock, et une galerie photo (`attachments` + bordereaux `deposits`) via **URLs signées** (fonctionne bucket privé ou public). Bouton « Ouvrir / modifier cette journée ».
-
-### 5.9 Alertes (`/alertes`, `src/pages/Alerts.jsx`, admin)
-- **Objectif** : lister les anomalies détectées (`v_alerts`) et permettre de les traiter.
-- **Fonctions** : filtres année/mois/type ; bascule « Voir les traitées » ; **Traité** (upsert `alert_dismissals` sur `(station, date, type)`) / **Rétablir** (delete). Compteur d'alertes actives et traitées.
-- Les libellés/couleurs viennent de `ALERT_LABELS` (`src/lib/format.js`). Détail de chaque type et condition : voir **§6.4**.
-
-### 5.10 Point financier (`/finance`, `src/pages/Finance.jsx`, admin)
-- **Objectif** : compte de résultat mensuel (ou annuel) par station.
-- **Produits (commissions, automatiques)** :
-  - Commission carburant = litres × marge (`v_ventes_mensuelles.commission_carburant`).
-  - Commission gaz + lubrifiant = (ventes gaz + lubrifiant) × `taux_gaz%`.
-  - Commission supérette = ventes supérette × `taux_superette%`.
-  - **Autres produits** (revenus saisis manuellement, catégorie `AUTRES_PRODUITS`).
-- **Charges** :
-  - **Automatiques** depuis les dépenses quotidiennes : **SBEE** et **CARBURANT** (agrégées par mois).
-  - **Fixes / manuelles** (`charges` : LOYER, SALAIRES, PRELEVEMENT_GERANT, IMPOTS, HONORAIRES, PRESTATIONS, PERTE_VENTE_CARBURANT, SONEB, TELEPHONE, AUTRE). Saisissables uniquement pour un **mois précis**. Bouton **« Reporter le mois précédent »** (copie les charges récurrentes hors revenus et hors perte carburant).
-- **Résultat** = produits − charges. **Valeur du stock** affichée (gaz + lubrifiant + supérette).
-- **Pertes sur livraisons** (`v_pertes_mensuelles`) : litres et montant des pertes **non acceptables** (au-delà du seuil), base d'une éventuelle retenue sur salaire du gérant.
-
-### 5.11 Rapprochement bancaire (`/rapprochement`, `src/pages/BankRecon.jsx`, admin)
-- **Objectif** : rapprocher les **versements déclarés** (`deposits`) avec les **crédits du relevé bancaire** (`bank_lines`, saisis manuellement).
-- **Appariement** (glouton, calculé côté client) : chaque ligne bancaire cherche un versement non encore apparié tel que |montant banque − montant versé| ≤ **200 F** (tolérance timbre) **et** écart de dates ≤ **7 jours**.
-- **Sorties** : KPI (déclarés, crédits banque, rapprochés, non rapprochés) ; **versements déclarés sans crédit banque** (priorité — argent déclaré introuvable) ; **crédits banque sans versement déclaré** (à rattacher) ; liste des rapprochés.
-- Saisie/suppression des lignes bancaires réservée à l'admin.
-
-### 5.12 Vérif bordereaux / OCR (`/verif-photos`, `src/pages/OcrCheck.jsx`, admin)
-- **Objectif** : comparer le montant **déclaré** d'un versement au montant **lu sur la photo** du bordereau par IA.
-- **Fonction** : bouton « Analyser » → appelle l'Edge Function `ocr-bordereau` (vision Anthropic, modèle `claude-sonnet-4-6`). La fonction télécharge la photo depuis Storage, demande un JSON `{montant, date, reference}` (versement espèces Bank of Africa Bénin), calcule `ocr_ecart = montant_ocr − montant déclaré` et stocke le tout sur la ligne `deposits`.
-- **Affichage** : vignette, date, pôle, déclaré, lu (OCR), écart. Un écart |>100 F| est signalé « écart détecté » ; sinon « ✓ OK ». KPI : bordereaux avec photo / analysés / écarts.
-- **Dépendance** : la fonction serveur doit être déployée avec `ANTHROPIC_API_KEY` (sinon message d'erreur explicite).
-
-### 5.13 Journal d'audit (`/audit`, `src/pages/AuditLog.jsx`, admin)
-- **Objectif** : traçabilité immuable de toute création/modification/suppression.
-- **Portée** : trigger `audit_trigger` sur `daily_reports`, `deposits`, `expenses`, `deliveries`, `fuel_orders`, `inspections`. Chaque événement stocke qui (email), quand, table, action, `old_data`/`new_data` (JSON).
-- **Affichage** : filtres table/action ; **diff lisible** des champs surveillés (litres, montants, compteurs, cuve, statut…). Lecture admin seule ; aucune modification possible.
-
-### 5.14 Produits & prix (`/produits`, `src/pages/Products.jsx`, admin)
-- **Objectif** : catalogue par catégorie (gaz / lubrifiant / supérette / autre) : nom, unité, prix d'achat, prix de vente, seuil d'alerte, actif, ordre.
-- **Produits à valider** : bloc dédié listant les produits `statut = 'en_attente'` (proposés par une vendeuse). L'admin corrige catégorie/prix puis **Valide** (`statut = valide`, actif) ou **Rejette** (suppression).
-- Édition/suppression en ligne des produits existants ; ajout d'un produit à la catégorie courante. Le carburant se règle ailleurs (« Prix & marge » dans Stations).
-
-### 5.15 Fournisseurs (`/fournisseurs`, `src/pages/Suppliers.jsx`, admin)
-- **Objectif** : gérer les fournisseurs supérette / lubrifiant / gaz / autre (le carburant a un fournisseur unique non géré ici). Champs : nom, catégorie, contact. Liste + suppression.
-
-### 5.16 Stations & équipe (`/stations`, `src/pages/Stations.jsx`, admin)
-- **Objectif** : paramétrage global.
-- **Stations** : nom, compte bancaire, seuils d'alerte de stock (essence, gasoil en L ; gaz par type ; lubrifiant en unités). Ajout de station.
-- **Équipe** : liste des profils, changement de **rôle** (pompiste/vendeuse/gérant/admin) et **rattachement à une station**.
-- **Références lubrifiant** (`lubrifiant_types`) : ajout/renommage/désactivation/suppression des références proposées à la saisie.
-- **Prix & marge** (`settings`) : prix de vente essence/gasoil + marge (F/L) ; prix d'achat essence/gasoil ; taux de commission gaz+lubrifiant et supérette (%).
-
-### 5.17 Aide (`/aide`, `src/pages/Aide.jsx`, tous)
-- Guide pas-à-pas (Matin / 16 h / Soir), rappel des **photos obligatoires**, du caractère obligatoire des relevés 16 h, du verrouillage à 2 jours, des notifications 8 h / 17 h, et FAQ.
-
----
-
-## 6. Règles métier transverses
-
-### 6.1 Réconciliation des versements par période et par groupe de pôle
-
-**Principe** : un versement en banque n'est pas forcément quotidien ni mono-pôle. Chaque versement (`deposits`) porte un **pôle** et couvre une **période** `periode_debut → periode_fin`. La réconciliation compare, **par groupe de pôle et par période**, la **somme des recettes espèces** de la période au **montant versé**.
-
-**Groupes de pôle** (`v_verse_groupe`) :
-- `carburant` ← pôle `carburant` ;
-- `gaz_lub` ← pôles `gaz`, `lubrifiant`, `gaz_lubrifiant` (**cumulables dans un même bordereau**) ;
-- `superette` ← pôle `superette`.
-
-**Recette espèce par jour et par groupe** (`v_recette_groupe_jour`) :
-- carburant : `ess_espece + gas_espece`, **et** `depense` du jour (les dépenses sortent de la caisse carburant) ;
-- gaz_lub : `gaz_espece + lubrifiant_espece`, dépense = 0 ;
-- superette : `superette_espece`, dépense = 0.
-
-**Calcul de l'écart** (`v_verse_recon`), pour chaque (station, groupe, période) :
-```
-recette_periode = Σ espèces du groupe sur [periode_debut ; periode_fin]
-depense_periode = Σ dépenses du groupe sur la même période   (≠0 seulement pour carburant)
-ecart = recette_periode − depense_periode − verse
-```
-- **Carburant** : on compare donc **(espèce reçu − dépenses)** au versé.
-- Un **écart > 1000 F** (il **manque** du versé) lève l'alerte `VERSEMENT_INCOMPLET`. Un **surplus** (écart négatif : on a versé plus que la recette nette) **n'est pas** une alerte.
-
-**Report jour par jour** (`v_pole_recon_jour`, utilisé par l'Historique) : l'écart est **porté sur le dernier jour de la période** (`periode_fin`). Les jours intermédiaires couverts sont marqués « inclus » (écart 0 en attendant la clôture). Colonnes `recette_cloture` / `depense_cloture` = cumuls de la/des période(s) clôturée(s) ce jour (base de l'écart affiché).
-
-### 6.2 Anti-coulage cuve (`ECART_STOCK`)
-
-Réconciliation volumétrique de la cuve (`v_stock_recon`, base v13) : pour deux jours consécutifs,
-```
-cuve_attendue(J)  = ess_stock(J) − litres_vendus_retenus(J) + livraisons_reçues(J)
-ecart(J) = cuve_déclarée(J+1) − cuve_attendue(J)
-```
-où `litres_vendus_retenus` = litres déclarés (sinon calculés depuis les compteurs d'ouverture) et `livraisons_reçues` = Σ (cuve après − cuve avant) des commandes carburant `recue` du jour. Un **|écart| > 300 L** (essence ou gasoil) lève l'alerte `ECART_STOCK` (« fuite / vol ? »). C'est le garde-fou contre le **coulage**.
-
-### 6.3 Stock gaz/lubrifiant déclaré + sorties déduites
-
-Depuis la refonte v26, le stock gaz/lubrifiant n'est **plus** décrémenté à la vente. Il est **déclaré chaque jour** (bouteilles gaz par type, JSON lubrifiants). La **consommation** est **déduite** de deux relevés consécutifs (`v_sorties_deduites`) :
-```
-sortie(J) = stock_déclaré(J−1) + entrées(J) − stock_déclaré(J)
-```
-Une sortie **négative** signale une **entrée oubliée** (à vérifier). Le stock actuel (`v_stock_produits`) = **dernier relevé déclaré** par produit. La **supérette** reste suivie **en valeur** (coût de revient à la vente, valorisation `v_stock_valeur` = valeur initiale + entrées − sorties).
-
-### 6.4 Alertes — catalogue **effectivement émis** (`v_alerts`, version courante v32)
-
-> La version active de `v_alerts` (après consolidation v27→v30 puis v32) émet les types ci-dessous. `ALERT_LABELS` (front) déclare d'autres libellés (ECART_CAISSE, STOCK_BAS_GAZ, STOCK_BAS_LUBRIFIANT, PERTE_LIVRAISON, BONS_INEXPLIQUES, ECART_INVENTAIRE) **historiquement présents mais non recâblés** dans la vue courante — voir §9.
-
-| Type | Gravité | Condition (SQL) |
+| Rôle (clé) | Libellé affiché | Nature |
 |---|---|---|
-| `VERSEMENT_INCOMPLET` | haute | `v_verse_recon.ecart > 1000` sur une période clôturée (recette nette − versé) |
-| `VERSEMENT_MANQUANT` | haute | Recette espèce d'un groupe `> 1000 F`, jour `< aujourd'hui − 3`, **non couverte** par une période de versement |
-| `DEPENSE_NON_JUSTIFIEE` | moyenne | Dépense avec `justificatif = false` **ou** motif vide |
-| `ECART_COMPTEUR` | moyenne | Essence : |litres calculés (compteurs d'ouverture) − litres déclarés| > 100 L |
-| `STOCK_BAS` | haute | Cuve essence **ou** gasoil < seuil de la station (avec autonomie estimée) |
-| `ECART_STOCK` | haute | |écart cuve déclarée vs attendue| > 300 L (essence ou gasoil) — **anti-coulage** |
-| `POINT_MANQUANT` | moyenne | Jour sans point saisi (14 derniers jours), pour une station déjà active auparavant |
+| `admin` | Administrateur | Rôle historique, accès total câblé en dur, non supprimable. |
+| `gerant` | Chef de piste | Rôle historique, saisie opérationnelle complète d'**une** station. |
+| `pompiste` | Pompiste | Rôle historique, saisie restreinte (compteurs, stock, photos). |
+| `vendeuse` | Vendeuse | Rôle historique, saisie restreinte à la supérette. |
+| `directeur` | Directeur | Rôle configurable, pilotage multi-stations sans saisie quotidienne. |
+| `comptable` | Comptable | Rôle configurable, finance et rapprochement bancaire uniquement. |
 
-### 6.5 Produits proposés par la vendeuse (à valider)
+Un client peut créer d'autres rôles personnalisés depuis l'écran Rôles et leur attribuer n'importe quelle combinaison des 23 permissions existantes (§3.3) — PumpIT n'impose pas une liste fermée de fonctions métier au-delà des deux rôles historiques câblés.
 
-Quand une vendeuse vend un article absent du catalogue, elle le crée immédiatement en `products` avec `statut = 'en_attente'` (RLS : insertion autorisée **uniquement** avec ce statut). Le produit est vendable dans la foulée, mais n'apparaît dans le catalogue « officiel » qu'après **validation admin** (page Produits → « À valider »), qui corrige catégorie/prix/seuil et passe le statut à `valide`. Le catalogue proposé à la vendeuse ne liste que les produits `statut = valide` **et** `actif = true`.
+### 3.3 Matrice des permissions (état réel de production)
 
-### 6.6 Commandes multi-produits & réceptions partielles
+23 permissions, groupées en 5 catégories, chacune accordée indépendamment par rôle :
 
-- **Multi-produits** : carburant, gaz et lubrifiant génèrent **une commande par produit** (par ligne de quantité > 0) ; la supérette génère **une commande à plusieurs articles** (`lignes` JSON).
-- **Réceptions partielles** (`order_receptions`, une ligne par livraison) : cumul reçu suivi par `v_order_reception` (total reçu, reste, nb réceptions, `complet`). Une commande est **complète** quand `cumul ≥ commandé − marge`, avec `marge = commandé × taux_perte_acceptable%`. Tant que le reste dépasse la marge, la commande est `partielle`.
+| Catégorie | Permission | Description |
+|---|---|---|
+| Pilotage | `view_dashboard` | Tableau de bord |
+| Pilotage | `view_alerts` / `manage_alerts` | Alertes — lecture / traitement |
+| Pilotage | `view_controles` | Contrôles ANM (lecture) |
+| Pilotage | `view_history` | Historique des points |
+| Pilotage | `view_price_history` | Historique des prix |
+| Pilotage | `view_journal` | Journal de bord |
+| Pilotage | `view_prevision` | Prévision de commande |
+| Commandes | `manage_orders` | Proposer / lancer / réceptionner une commande |
+| Commandes | `validate_orders` | Valider ou refuser une commande |
+| Finance | `view_finance` / `manage_finance` | Point financier — lecture / écriture et clôture mensuelle |
+| Finance | `view_bank_recon` / `manage_bank_recon` | Rapprochement bancaire — lecture / écriture |
+| Finance | `view_ocr_check` | Vérification des bordereaux |
+| Stock | `view_stock` | Stock et mouvements (lecture) |
+| Administration | `view_team` / `manage_team` | Équipe — lecture / gestion des rôles et rattachements |
+| Administration | `manage_stations_config` | Fiches stations (seuils, prix, machines) |
+| Administration | `manage_suppliers` | Fournisseurs |
+| Administration | `view_audit_log` | Journal d'audit |
+| Administration | `manage_products` / `propose_prices` | Produits & prix — gestion directe / proposition soumise à validation |
 
-### 6.7 Contrôle des ventes carburant par compteurs
+**Matrice réelle rôle × permission (production)** :
 
-Les litres **déclarés** servent de base au CA et à la marge. Les **litres calculés** (`ess/gas_litres_calc`) proviennent de la différence des **relevés d'ouverture** de deux jours consécutifs (`e_open_next − e_open`, valides seulement si dates consécutives et index croissant). L'écart déclaré/calculé alimente `ECART_COMPTEUR` (essence) et la réconciliation cuve. La **consommation moyenne/jour** (autonomie, prévision) est calculée sur les 30 derniers jours de litres retenus.
+| Permission | gérant | directeur | comptable | vendeuse |
+|---|:---:|:---:|:---:|:---:|
+| `manage_orders` | ✅ | — | — | ✅ |
+| `propose_prices` | ✅ | ✅ | — | — |
+| `view_history` | ✅ | ✅ | ✅ | — |
+| `view_dashboard` | — | ✅ | — | — |
+| `view_alerts` | — | ✅ | — | — |
+| `view_journal` | — | ✅ | — | — |
+| `view_prevision` | — | ✅ | — | — |
+| `view_stock` | — | ✅ | — | — |
+| `view_price_history` | — | ✅ | — | — |
+| `validate_orders` | — | ✅ | — | — |
+| `manage_products` | — | ✅ | — | — |
+| `manage_suppliers` | — | ✅ | — | — |
+| `manage_stations_config` | — | ✅ | — | — |
+| `manage_team` / `view_team` | — | ✅ | — | — |
+| `view_finance` / `manage_finance` | — | ✅ (lecture) | ✅ (écriture) | — |
+| `view_bank_recon` / `manage_bank_recon` | — | ✅ (lecture) | ✅ (écriture) | — |
+| `view_ocr_check` | — | ✅ | ✅ | — |
+| `view_audit_log` | — | ✅ | ✅ | — |
 
----
+`admin` n'apparaît jamais dans cette matrice : son accès passe toujours par un raccourci câblé (`is_admin()` côté base, `isAdmin` côté frontend), jamais par la matrice — un rôle **ne peut donc jamais être mal configuré au point de priver l'administrateur de son accès**. `pompiste` n'a quant à lui aucune ligne : son accès à la Saisie du jour (compteurs/stock/photos) et son exclusion de tout le reste sont câblés en dur, pas gérés par permission.
 
-## 7. Cycle de vie
+### 3.4 Périmètre station et accès multi-stations
 
-### 7.1 Commande (`fuel_orders.statut`)
-```
-proposee ──(admin: Valider)──▶ validee ──(Lancer + date_lancement)──▶ lancee
-   │                                                                     │
-   └──(admin: Refuser)──▶ annulee                       ┌────────────────┤
-                                                        ▼                ▼
-                                          (réception partielle)   (réception complète)
-                                                partielle ──────────▶ recue
-```
-- `proposee` : créée par gérant/admin (statut par défaut).
-- `validee` : approuvée par l'admin (`validated_by/at`).
-- `annulee` (« Refusée ») : rejetée par l'admin.
-- `lancee` : commande passée au fournisseur (`date_lancement`, `lancee_at`). Le **délai réel** lancement→1re réception alimente la prévision (`v_delai_moyen`, `v_order_lead`).
-- `partielle` : reçue en partie (cumul < commandé − marge).
-- `recue` : cumul ≥ commandé − marge (`recu_by/at`, `report_date` = jour de réception).
-- Chaque réception écrit `order_receptions` ; carburant met à jour le stock cuve (`daily_reports`), les autres catégories créent une entrée `stock_movements`.
+Les rôles historiques (`gerant`, `pompiste`, `vendeuse`) restent figés à **une seule station** (`profiles.station_id`), non modifiable depuis l'écran Rôles — garde-fou contre une mauvaise manipulation qui romprait l'isolation opérationnelle. Tout autre rôle (`directeur`, `comptable`, ou un rôle créé par le client) peut au contraire être rattaché à **plusieurs stations** via la table `profile_stations`, et bascule entre elles avec le sélecteur de station.
 
-### 7.2 Versement / période
-```
-Début période (periode_debut) ── recettes espèces s'accumulent, jours « inclus » ──▶ Fin (periode_fin) = clôture
-                                                                              │
-                                                                              ▼
-                                        écart = (Σ recettes − Σ dépenses) − versé, porté sur periode_fin
-                                        écart > 1000 F ⇒ alerte VERSEMENT_INCOMPLET
-                                        non couvert > 3 j ⇒ alerte VERSEMENT_MANQUANT
-```
-Un versement peut couvrir un seul jour (période d'un jour) ou plusieurs. La clôture (jour = `periode_fin`) est le moment où l'écart devient « réel » et affiché dans l'Historique.
+### 3.5 Rôles côté back-office PumpIT (`plateforme_role`)
 
----
+| Rôle | Libellé | Permissions plateforme |
+|---|---|---|
+| `super_admin` | Super administrateur | Toutes (supervision, clients, offres, facturation, assistance, ouvrir_client, reglages, agents, notifications, demos). Seul rôle pouvant gérer les rôles/permissions eux-mêmes, les clients « internes » et les réglages sensibles — vérifié par `is_platform_admin()`, jamais dérivable d'une permission. |
+| `admin` | Administrateur | Mêmes permissions fonctionnelles que super_admin, à l'exception des opérations réservées par `is_platform_admin()` — rôle dérivé, destiné à une seconde personne de confiance sans lui donner la clé ultime de la plateforme. |
+| `commercial` | Commercial | supervision, clients, demos — voit son portefeuille de clients apportés, instruit les demandes de démo. |
+| `support` | Support | supervision, assistance, ouvrir_client — traite les demandes d'assistance, peut ouvrir un compte client pour diagnostiquer un problème (action tracée). |
+| `comptable` | Comptable | supervision, facturation — facturation des clients, suivi des paiements. |
 
-## 8. Notifications / bandeaux
-
-- **Bandeau de notifications** (`NotifBanner`, en haut du contenu) : lit `notifications` non résolues de la station courante ; rafraîchi à l'ouverture puis toutes les 5 min. Bouton **« Traité »** → `resolved = true`.
-- **Planificateur** (`pg_cron`, fonction `notify_missing`) : crée une notification si aucune soumission (`submissions`) n'a été faite pour le moment attendu, **sans doublon dans la journée**, et **uniquement pour les stations déjà actives** :
-  - **08:00 Bénin (07:00 UTC)** : « Point du matin non reçu (stock + relevés d'ouverture) ».
-  - **17:00 Bénin (16:00 UTC)** : « Relevés 16 h non reçus ».
-- **Bandeaux de page** : messages de succès (`.ok`), erreurs (`.err`), verrouillage (« Journée verrouillée »), mode pompiste, alertes de validation (photos/relevés manquants). Le tableau de bord se met à jour en **temps réel** via l'abonnement Realtime sur `daily_reports`.
-
----
-
-## 9. Contraintes & limites connues
-
-Points relevés **dans le code** susceptibles d'impacter le produit :
-
-1. **`v_alerts` réduit** : la version courante (v32) n'émet que 7 types (§6.4). Les vues sous-jacentes existent encore (`v_pertes_livraison`, `v_bons_baisses`, `v_bons_hausses`, écarts d'inventaire, stock bas gaz/lubrifiant, `ECART_CAISSE`) mais ne sont **plus branchées** dans `v_alerts` depuis la refonte v27. Les libellés correspondants figurent pourtant encore dans `ALERT_LABELS` (front) et ne s'afficheront jamais. À clarifier (recâbler ou retirer).
-2. **Gardes de routes partielles** : les routes `/commandes` (pour la vendeuse) et `/controles` (pompiste/vendeuse) ne sont pas masquées côté navigation mais **ne sont pas non plus gardées** dans `App.jsx` — accès théorique par saisie d'URL. La RLS reste toutefois la ligne de défense réelle sur les données.
-3. **Libellé de rôle** : dans l'en-tête (`Shell`), la vendeuse est étiquetée « Gérant » (le calcul `roleLabel` ne teste pas `isVendeuse`). Cosmétique.
-4. **Verrouillage à 2 jours** : le message d'aide dit « aujourd'hui et hier » ; le code verrouille `date < aujourd'hui − 2 j` (donc J, J−1 et J−2 modifiables côté front) tandis que la RLS `update` autorise `report_date >= current_date − 2`. Léger décalage de formulation à vérifier avec la direction.
-5. **Réconciliation client vs serveur** : le rapprochement bancaire (appariement glouton, tolérance 200 F / 7 j) est calculé **côté navigateur** et non persisté ; changer les données recalcule tout.
-6. **OCR dépendant d'un déploiement** : `/verif-photos` requiert l'Edge Function `ocr-bordereau` déployée avec clé Anthropic ; sinon l'analyse échoue (message explicite).
-7. **Multiplicité des fichiers de migration** : le dossier `supabase/` contient de nombreuses migrations incrémentales **et** des consolidations (`migration_FINALE_v27_v30.sql`, `migration_v31_v33.sql`). Plusieurs redéfinissent successivement les mêmes vues (`v_report_metrics`, `v_alerts`) ; **seule la dernière appliquée fait foi** (ex. `total_verse` rattaché à `periode_fin` en v27, et non plus à `deposit_date` comme en v25). Une source de vérité unique du schéma serait souhaitable.
-8. **Rétention / archivage photos** : `v_attachments_archivables` + `purge_attachments_archivables()` gèrent la purge des **lignes** (24 mois preuves comptables, 6 mois compteurs) mais **pas les fichiers** du bucket Storage (à purger séparément — cf. `ARCHIVAGE.md`).
-9. **Stock cuve à la réception** : l'anti-coulage (`v_stock_recon`) additionne les livraisons via `fuel_orders` (`statut = recue`, `cuve_apres − cuve_avant`) et non via `order_receptions` — en cas de réceptions multiples, seul le dernier couple cuve avant/après de la commande est pris en compte pour la volumétrie.
+La permission `ouvrir_client` permet à un agent de voir, de façon encadrée et journalisée (§5.9), les données d'un client — distinct et strictement plus restreint que l'accès d'un compte client lui-même.
 
 ---
 
-*Fin du document. Toute évolution de `src/pages/*`, `src/lib/*` ou des vues `supabase/*.sql` doit être répercutée ici.*
+## 4. Système d'offres et d'activités
+
+### 4.1 Principe
+
+Chaque **station** (et non chaque client) porte sa propre offre commerciale (`stations.formule` ou `organisations.formule` par défaut). Un même client peut avoir une station en offre Maxi et une autre en Essentiel. L'offre déterminer deux choses indépendantes :
+- Les **fonctions** incluses (`formules.fonctions`) : quels écrans/capacités sont débloqués.
+- Les **activités** incluses (`formules.activites`) : quels pôles d'exploitation sont actifs (carburant, lubrifiant, gaz, supérette).
+
+### 4.2 Grille d'offres (production actuelle)
+
+| Offre | Prix mensuel | Fonctions incluses | Activités incluses |
+|---|---|---|---|
+| **Essentiel** | 25 000 F | Export, alertes complètes | Carburant |
+| **Pro** | 50 000 F | Alertes complètes, export, bordereaux, audit | Carburant, gaz |
+| **Maxi** (anciennement « Complet ») | 85 000 F | Export, alertes complètes, prévision, finance, bordereaux, audit, écart jauge, clients à crédit, RH léger, gaz en dépôt-vente | Carburant, lubrifiant, gaz, supérette |
+
+Cette grille est entièrement paramétrable depuis le back-office (Offres) — prix, libellé, fonctions et activités de chaque offre peuvent évoluer sans déploiement de code.
+
+### 4.3 Essai gratuit
+
+Un client en essai (`organisations.essai_jusqu_au`) suit, pendant toute la durée de l'essai, l'offre d'essai réglée globalement par PumpIT (`plateforme_reglages.essai_formule`) plutôt que son offre nominale — généralement l'offre la plus complète, pour une démonstration de valeur maximale. À l'expiration, l'accès peut être automatiquement limité (`suspendre_fin_essai`), avec notification au client avant et à l'échéance.
+
+---
+
+## 5. Modules fonctionnels — Frontoffice
+
+### 5.1 Connexion et accès (`/`, `Login.jsx`)
+Authentification Supabase (email + mot de passe) ou inscription avec un **code d'invitation** propre au client (rattachement automatique à l'organisation via trigger). Un compte nouvellement inscrit est créé en rôle `gerant`, non approuvé — un administrateur du client doit l'approuver et lui attribuer une station (notification `compte_a_valider`). Récupération de mot de passe par lien e-mail, redirigeant vers l'application (jamais vers une URL Supabase générique).
+
+### 5.2 Saisie du jour (`/saisie`, `Submit.jsx`) — module central
+Saisie quotidienne découpée en trois moments (Matin / 16 h / Soir, ou « Tout afficher »). Portée selon le rôle :
+- **Gérant / directeur / admin** : accès complet.
+- **Pompiste** : compteurs, stock, photos uniquement.
+- **Vendeuse** : ventes supérette uniquement.
+
+**Carburant** : essence et gasoil restent sur des champs dédiés (litres, prix, part à bon, part en espèces), le prix de vente retenu étant systématiquement le **prix catalogue courant** (Produits & prix), jamais une valeur figée saisie manuellement — garantit que le contrôle de cohérence (litres × prix attendu vs bon + espèces déclarés) reste exact même si le prix a changé depuis la veille. Tout type de carburant additionnel créé dans le catalogue **et** assigné à une pompe de la station (§6.2) fait apparaître sa propre section de saisie, structurée à l'identique.
+
+**Gaz** : vente de bouteilles par taille (3/6/12/38 kg), avec gestion de la **consigne** (vente avec ou sans reprise de vide, retour de bouteilles vides, remboursement de consigne). **Gaz en dépôt-vente / promotionnel** (offre Maxi) : catalogue de produits séparé, prix et marge propres, ne se mélange jamais avec la caisse gaz normale.
+
+**Lubrifiant** : références dynamiques (catalogue administrable), déclaration du stock et/ou de la quantité vendue selon le réglage de la station (`suivi_lub_gaz` : stock seul / vendu seul / les deux).
+
+**Supérette** : suivie en valeur (coût de revient estimé à la vente) ou par inventaire réel par article selon le client.
+
+**Dépenses, versements, livraisons** : dépense catégorisée avec justificatif photo (sauf catégories non-cash comme le carburant personnel du propriétaire) et répartition par pôle ; versement en banque avec période couverte et photo de bordereau ; livraison/achat hors carburant avec fournisseur.
+
+**Verrouillage du passé** : un gérant ne peut modifier qu'une fenêtre glissante de quelques jours (réglable par organisation, `jours_correction_gerant`), l'administrateur n'a aucune limite. Les relevés de 16 h sont **obligatoires** pour envoyer ce moment. La photo de chaque compteur, dépense et versement peut être rendue obligatoire par réglage (`photo_obligatoire`).
+
+**Détection de doublon** : un versement identique (même pôle, même période, même montant) déjà saisi un autre jour ou dans la même saisie est signalé avant envoi, avec possibilité de forcer si ce sont réellement deux versements distincts.
+
+**Brouillon local** : toute saisie en cours est sauvegardée dans le navigateur (hors photos, non sérialisables) pour survivre à un rechargement accidentel de l'onglet (fréquent sur mobile lors de la prise de photo).
+
+### 5.3 Stock & mouvements (`/stock`, `Stock.jsx`)
+Valorisation du stock (gaz, lubrifiant, supérette), dernier relevé déclaré par produit, seuils d'alerte. Les **sorties/consommations ne sont jamais saisies directement** : elles sont déduites de deux relevés déclarés consécutifs (voir §6.3). Actions guidées : « J'ai reçu une livraison » (entrée) ou « Corriger après inventaire » (ajustement), journal filtrable par période (vue administrateur).
+
+### 5.4 Commandes & réceptions (`/commandes`, `Orders.jsx`)
+Cycle de vie complet (proposée → validée/refusée → lancée → partielle/reçue). Carburant : commande simultanée essence + gasoil, une commande par produit. Gaz/lubrifiant : une commande par produit du catalogue. Supérette : une commande multi-articles. Contrôle automatique de la **perte de livraison** (quantité commandée vs réellement reçue en cuve/stock), avec seuil de tolérance paramétrable.
+
+### 5.5 Prévision de commande (`/prevision`, `Prevision.jsx`)
+Écran unifié toutes activités (carburant, gaz, lubrifiant) : stock courant, consommation moyenne journalière, autonomie restante, délai de livraison réel calculé (moyenne historique lancement→réception), date de commande conseillée, quantité à commander. Réservé aux offres incluant la fonction `prevision` et à la permission `view_prevision`.
+
+### 5.6 Journal de bord (`/journal`, `Journal.jsx`)
+Vue opérationnelle quotidienne d'une station : check-list des trois moments de la journée (fait / à faire), détection de **pompe potentiellement hors service** (index inchangé sur plusieurs relevés consécutifs), indicateurs de jauge en direct.
+
+### 5.7 Tableau de bord (`/tableau`, `Dashboard.jsx`)
+Pilotage temps réel et mensuel : stock cuve + autonomie en direct (abonnement Realtime sur `daily_reports`), KPI mensuels (ventes à bon, recettes espèces, versé banque, cash non tracé, marge carburant), réconciliation des versements par mois, évolution mensuelle en graphiques.
+
+### 5.8 Historique des points (`/historique`, `History.jsx`)
+Vue tabulaire par jour avec réconciliation par groupe de pôle (carburant / gaz+lubrifiant / supérette), export CSV, accès en modification à une journée passée pour un profil autorisé.
+
+### 5.9 Alertes (`/alertes`, `Alerts.jsx`)
+Liste des anomalies détectées automatiquement (voir §6.4), filtrable, avec traitement (« Traité » / « Rétablir »). Les alertes dites « complètes » (écart compteur, écart stock, perte livraison…) ne sont visibles que si l'offre de la station les inclut (`alertes_completes`) — même les offres d'entrée affichent les alertes de caisse et de versement, cœur de la promesse commerciale.
+
+### 5.10 Point financier (`/finance`, `Finance.jsx`)
+Compte de résultat mensuel ou annuel par station : commissions automatiques (carburant, gaz+lubrifiant, supérette), autres produits manuels, charges automatiques (dépenses quotidiennes catégorisées) et charges fixes/manuelles saisies par mois (loyer, salaires, impôts, prélèvement gérant…), pertes sur livraison, résultat net. L'impôt sur les résultats appliqué suit le taux propre au pays du client (§7). Export PDF du rapport mensuel, envoyé automatiquement par e-mail au premier du mois (voir Edge Function dédiée).
+
+### 5.11 Rapprochement bancaire (`/rapprochement`, `BankRecon.jsx`)
+Appariement des versements déclarés avec les crédits du relevé bancaire importé (CSV), avec tolérance de montant et de date configurée. Sorties dédiées : versements déclarés sans crédit bancaire retrouvé (priorité — argent déclaré introuvable), crédits bancaires sans versement déclaré (à rattacher), virements/frais bancaires suivis séparément.
+
+### 5.12 Vérification des bordereaux (`/verif-photos`, `OcrCheck.jsx`)
+Lecture assistée des bordereaux de versement, en appui du rapprochement bancaire — le rapprochement avec le relevé réel reste la vérification de référence.
+
+### 5.13 Contrôles ANM (`/controles`, `Inspections.jsx`)
+Traçabilité des contrôles inopinés (Agence Nationale de Métrologie ou équivalent local) : pompes concernées, litres prélevés/retournés, conformité, photo de la fiche.
+
+### 5.14 Journal d'audit (`/audit`, `AuditLog.jsx`)
+Traçabilité immuable de toute création/modification/suppression sur les tables sensibles (points du jour, versements, dépenses, livraisons, commandes, contrôles). Lecture seule, y compris pour l'administrateur du client — aucune écriture applicative possible.
+
+### 5.15 Produits & prix / Historique des prix (`/produits`, `/prix`, `Products.jsx`, `PriceHistory.jsx`)
+Catalogue par catégorie (carburant, gaz, lubrifiant, supérette, autre), avec prix d'achat/vente, seuils, statut actif. Changement de prix pouvant être soumis à validation (`propose_prices` vs `manage_products`) — notification `prix_a_valider`. Historique complet et consultable des évolutions de prix.
+
+### 5.16 Fournisseurs (`/fournisseurs`, `Suppliers.jsx`)
+Répertoire des fournisseurs par catégorie (le carburant a un fournisseur unique, non géré ici).
+
+### 5.17 Clients à crédit (`/clients`, frontoffice `Clients.jsx`)
+Suivi des clients auxquels la station accorde du crédit (vente à bon nominative), fonction incluse dans l'offre Maxi (`clients_credit`).
+
+### 5.18 Demandes RH (`/demandes`, `Demandes.jsx`)
+Congés/absences et demandes d'explication entre un employé et la direction — suivi RH léger, distinct de la saisie d'exploitation quotidienne, inclus dans l'offre Maxi (`rh_leger`).
+
+### 5.19 Stations & équipe (`/stations`, `Stations.jsx`)
+Paramétrage global d'un client : fiches stations (seuils d'alerte, capacités de cuve, nombre de machines, marge sur vente à bon, mode de suivi gaz/lubrifiant, pays/devise/taux d'impôt propres — voir §7), gestion de l'équipe (rôles, rattachement station, données RH légères), écran Rôles (création de rôles personnalisés et de leurs permissions), pompes associées à un type de carburant (§6.2).
+
+### 5.20 Entreprise (`/entreprise`, `Entreprise.jsx`)
+Espace libre-service de l'administrateur du client : code d'invitation à communiquer à ses employés, état de l'abonnement (essai, échéance, statut), consultation et règlement des factures PumpIT.
+
+### 5.21 Assistance (`/assistance`, `Assistance.jsx`)
+Canal de support intégré : écrire à PumpIT, suivre ses demandes, ou contacter directement par téléphone/WhatsApp. Reste accessible même en cas d'accès suspendu (sans photo jointe).
+
+### 5.22 Aide (`/aide`, `Aide.jsx`)
+Guide d'utilisation contextualisé au rôle et aux permissions réelles du compte connecté (les sections affichées correspondent exactement aux écrans auxquels le compte a accès) — voir aussi le chantier de refonte des modules d'aide par profil, mené en parallèle de ce document.
+
+---
+
+## 6. Carburant multi-types
+
+### 6.1 Principe (phases 0 à 2, déployées)
+
+Historiquement, l'application ne connaissait que deux carburants fixes (Essence, Gasoil), portés par des colonnes dédiées. Le modèle a été étendu, de façon strictement additive, pour permettre à une station de vendre un type supplémentaire (Super 95, etc.) :
+
+- **Phase 0 — Catalogue** : Essence et Gasoil existent aussi comme entrées du catalogue `products` (catégorie `carburant`), ouvrant la possibilité d'ajouter d'autres types depuis Produits & prix.
+- **Phase 1 — Pompes ↔ types** : chaque machine d'une station a deux côtés (`station_machines`), chacun associé à un produit du catalogue carburant. Par défaut, côté A = Essence, côté B = Gasoil (comportement historique inchangé). Une station peut réassigner un côté à un type ajouté (ex. Super 95 au lieu de Gasoil sur une machine).
+- **Phase 2 — Saisie du jour** : tout type assigné à au moins une pompe de la station fait apparaître sa propre section de vente (litres, bon, espèces) dans la Saisie du jour, avec la même rigueur de contrôle (attendu vs déclaré) qu'Essence/Gasoil. La marge appliquée est, pour l'instant, la même marge au litre que le reste du carburant (pas encore de marge différenciée par type).
+
+### 6.2 Ce qui n'est pas encore couvert
+
+- Les **relevés compteur** (matin/16 h, anti-fraude et anti-coulage) restent conceptuellement « Essence »/« Gasoil » quel que soit le type réellement assigné à la pompe — ils servent à la détection d'anomalie et à la preuve photo, pas au calcul financier, qui est correct.
+- Le **suivi de cuve** (capacité, niveau, anti-coulage) reste essence/gasoil uniquement.
+- Les **commandes fournisseur carburant** restent essence/gasoil uniquement.
+
+Ces trois points sont des extensions possibles, non encore nécessaires pour qu'un type supplémentaire se vende et se compte correctement.
+
+---
+
+## 7. Multi-pays et multi-devise
+
+Chaque client (`organisations`) porte désormais :
+- un **pays** (`pays`, défaut Bénin) ;
+- un **symbole de devise d'affichage** (`devise_symbole`, défaut F) — appliqué uniformément à tous les montants affichés dans l'application pour ce client, sans toucher au code des pages (le formatage monétaire central lit ce réglage) ;
+- un **taux d'impôt sur les résultats** propre (`taux_impot_resultat`, défaut 0,1 %), utilisé dans le Point financier et les exports au lieu d'un taux unique autrefois codé en dur.
+
+Ce socle couvre les phases A (pays), B (devise) et C (fiscalité) d'un plan plus large ; la phase D (langue d'interface) n'est pas engagée — l'application reste en français pour tous les clients à ce stade.
+
+---
+
+## 8. Modules fonctionnels — Back-office PumpIT (`/admin/…`)
+
+Réservé aux agents PumpIT, chaque écran gardé par une permission plateforme dédiée (§3.5).
+
+### 8.1 Supervision (`/admin`, `Overview.jsx`) — permission `supervision`
+Vue d'ensemble de tous les clients visibles par l'agent (un commercial ne voit que son portefeuille) : état (essai/actif/en retard/suspendu), activité récente, alertes ouvertes, factures impayées.
+
+### 8.2 Statistiques (`/admin/statistiques`, `Stats.jsx`) — permission `supervision`
+Tableau de pilotage de la plateforme : répartition par offre, nouveaux clients, activité de saisie sur 30 jours, **revenu facturé mensuel (MRR)** sur 12 mois, **conversion essai → payant** par cohorte mensuelle, **répartition géographique par pays**, **performance commerciale par agent** (clients apportés, revenu généré, commission due/versée), et **résultat des clients** (combien sont en positif/négatif ce mois-ci, selon la même formule que leur propre Point financier).
+
+### 8.3 Clients (`/admin/clients`, `Clients.jsx` + onglet Demandes de démo) — permission `clients`
+Fiche complète de chaque client : stations, abonnement, pays/devise/fiscalité, historique. Sous-onglet dédié aux **demandes de démonstration** reçues depuis le site vitrine, avec suivi par pays d'origine.
+
+### 8.4 Offres (`/admin/offres`, `Offres.jsx`) — permission `offres`
+Paramétrage des offres commerciales : prix, libellé, fonctions incluses, activités incluses (§4.2) — sans déploiement de code.
+
+### 8.5 Comptabilité (`/admin/comptabilite`, `Compta.jsx`) — permission `facturation`
+Facturation des clients PumpIT elle-même : émission, suivi des règlements, export, gestion des charges propres de PumpIT.
+
+### 8.6 Assistance (`/admin/assistance`, `Inbox.jsx`) — permission `assistance`
+Boîte de réception unique des demandes d'assistance de tous les clients, avec conversation suivie et export vers appel/WhatsApp.
+
+### 8.7 Équipe PumpIT (`/admin/equipe`, `Agents.jsx`) — permission `agents`
+Création directe de comptes agents (sans rattachement à un client), rattachement d'un compte existant, attribution des rôles plateforme. Le lien de première connexion n'est généré que pour un compte réellement nouveau — jamais pour un compte déjà existant, afin d'empêcher un agent de détourner un mot de passe par ce biais.
+
+### 8.8 Journal d'activité (`/admin/activite`, `Activite.jsx`) — permission `agents`
+Trois vues : journal des actions de l'équipe PumpIT elle-même (création de compte, changement de rôle…), journal des connexions (réussies et échouées) à l'application tous clients confondus, et activité des clients (dernières actions, par client).
+
+### 8.9 Notifications (`/admin/notifications`, `Notifications.jsx`) — permission `notifications`
+Catalogue des 21 règles de notification automatique (voir §9), chacune activable/désactivable, avec gabarit de message et destinataires paramétrables.
+
+### 8.10 Réglages (`/admin/reglages`, `Reglages.jsx`) — permission `reglages`
+Réglages globaux de la plateforme : configuration de l'assistance, durée et offre d'essai par défaut, émetteur des factures, contenu du site vitrine (pumpits.fr), y compris la gestion des offres spéciales/promotions affichées aux prospects.
+
+---
+
+## 9. Notifications
+
+Vingt-et-une règles de notification automatique, chacune activable indépendamment, déclenchées soit par un événement (ex. décision sur une commande), soit par une vérification périodique : écart de compteur/de caisse/de stock, versement incomplet ou manquant, stock bas, écart à la réception d'une commande, facture émise ou en retard, essai qui se termine (J-3) ou terminé, client suspendu, accès retiré, nouveau compte à valider, commande à valider, prix à valider. Les destinataires sont soit un événement ciblé (ex. l'auteur d'une commande), soit un ensemble de rôles du client (le plus souvent administrateur et directeur).
+
+---
+
+## 10. Règles métier transverses notables
+
+### 10.1 Réconciliation des versements par période et par groupe de pôle
+Un versement n'est pas forcément quotidien ni mono-pôle. La réconciliation compare, par groupe de pôle et par période couverte, la somme des recettes espèces (nette des dépenses pour le carburant) au montant effectivement versé. Un écart supérieur au seuil (1000 F) sur une période clôturée lève une alerte ; un surplus (plus versé que la recette nette) n'en est pas une.
+
+### 10.2 Anti-coulage cuve
+Réconciliation volumétrique entre deux jours consécutifs : cuve attendue = stock précédent − litres vendus retenus + livraisons reçues. Un écart significatif avec la cuve réellement déclarée lève une alerte de type fuite/vol potentiel.
+
+### 10.3 Stock gaz/lubrifiant déclaré, jamais décrémenté à la vente
+Le stock gaz/lubrifiant est déclaré chaque jour (comptage), jamais déduit automatiquement d'une vente. La consommation réelle est déduite de deux relevés déclarés consécutifs — une sortie négative calculée signale une entrée probablement oubliée.
+
+### 10.4 Produits proposés, validation différée
+Un produit absent du catalogue peut être créé immédiatement par la vendeuse (statut « en attente »), vendable tout de suite, mais n'intègre le catalogue officiel qu'après validation par un profil autorisé.
+
+### 10.5 Prix de vente carburant toujours lu en direct
+Quelle que soit la section de saisie (Essence, Gasoil, ou tout type additionnel), le prix de vente utilisé pour tous les contrôles de cohérence est systématiquement le prix **actuellement en vigueur** dans le catalogue — jamais une valeur figée ou ressaisie, afin qu'un changement de prix en cours de journée ne génère pas de faux écart.
+
+---
+
+## 11. Sécurité et confidentialité (renvoi)
+
+Le modèle de sécurité (cloisonnement multi-tenant par Row Level Security, fonctions `SECURITY DEFINER` à vérification interne, gestion des secrets, authentification) est détaillé dans `SPECIFICATIONS_TECHNIQUES.md` (§7) et fait l'objet d'un plan de test dédié dans `PLAN_DE_TESTS.md`.
+
+---
+
+## 12. Limites connues et évolutions à prévoir
+
+1. **Carburant multi-types** : relevés compteur, cuves et commandes fournisseur restent essence/gasoil uniquement (§6.2).
+2. **Marge carburant uniforme** : un type additionnel suit la même marge au litre que le reste, pas encore de marge différenciée par type.
+3. **Langue d'interface** : français uniquement, y compris pour les clients hors Bénin (phase D du plan multi-pays non engagée).
+4. **Export/OCR** : la vérification OCR des bordereaux dépend d'un déploiement d'Edge Function avec clé d'API active ; son indisponibilité est signalée explicitement, jamais silencieuse.
+
+---
+
+*Fin du document. Toute évolution fonctionnelle significative (nouveau module, nouvelle règle métier, nouvelle permission) doit être répercutée ici.*

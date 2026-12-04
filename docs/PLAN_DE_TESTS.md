@@ -1,17 +1,26 @@
-# Plan de tests — Station Beau Rivage
+# Plan de tests — PumpIT Pro
 
-Application de suivi quotidien d'une station-service : saisie gérant/pompiste/vendeuse
-+ tableau de bord admin avec alertes, finance, stock, commandes et rapprochement bancaire.
+Document de référence de la stratégie de test de l'application : tests **fonctionnels**
+et tests de **sécurité**, couvrant l'état réel de l'application à ce jour (SaaS multi-
+tenant, multi-pays, multi-pôles). Il complète `docs/SPECIFICATIONS_FONCTIONNELLES.md`
+(ce que l'application fait) et `docs/SPECIFICATIONS_TECHNIQUES.md` (comment elle est
+construite) : ce document décrit comment **vérifier** que les deux tiennent leurs
+promesses.
 
-Stack : **React 18 + Vite + react-router-dom + Supabase JS + Recharts**, UI en français.
+**Portée du document** : stratégie, scénarios et checklists de test. Ce n'est **pas**
+un rapport d'exécution ni une suite de tests automatisés nouvelle — la seule couche
+réellement automatisée à ce jour est l'unitaire (§1). Les sections fonctionnelles et
+sécurité (§2 à §5) sont des **scénarios de référence à exécuter manuellement** (par
+l'équipe PumpIT ou un testeur externe) selon la méthode décrite en §4, et une base pour
+une automatisation future si elle est décidée (voir §6, feuille de route).
 
-Ce document décrit la stratégie de test complète. La couche **unitaire** est déjà
-automatisée (Vitest, voir `tests/`). Les couches **intégration** et **E2E** sont
-spécifiées ici et à mettre en place selon la feuille de route (§7).
+Stack testée : React 18 + Vite + react-router-dom + Supabase JS (Postgres + Auth +
+Edge Functions + Storage) + Recharts, UI en français, déployée sur Vercel avec deux
+environnements Supabase strictement séparés (staging / production).
 
 ---
 
-## 1. Outillage en place
+## 1. Tests unitaires automatisés (en place, Vitest)
 
 | Élément | Valeur |
 |---|---|
@@ -21,269 +30,446 @@ spécifiées ici et à mettre en place selon la feuille de route (§7).
 | Setup global | `tests/setup.js` (import jest-dom, `cleanup()` après chaque test) |
 | Emplacement | `tests/**/*.{test,spec}.{js,jsx}` (+ `src/**/__tests__/**`) |
 
-Commandes :
-
 ```bash
 npm run test        # mode watch (développement)
 npm run test:run    # exécution unique headless (CI)
 npm run coverage    # rapport de couverture (nécessite @vitest/coverage-v8)
 ```
 
-### Tests unitaires déjà écrits (tous verts)
+### Fichiers en place (7, tous verts)
 
-- `tests/format.test.js` — `fcfa`, `num`, `today`, `numFR`, `frDate`, `ALERT_LABELS`
-  (cas limites : vide, null, `NaN`, `"4.277.213"`, `"10,5"`, espaces, format FR complet
-  `"4.277.213,50"`, chaîne d'espaces → 0, texte non numérique → null).
-- `tests/image.test.js` — `compressImage` (branches non-bloquantes : non-image, GIF,
-  null, repli sur l'original quand le canvas est indisponible).
-- `tests/NotifBanner.test.jsx` — rendu du composant `NotifBanner` avec Supabase et le
-  contexte station **mockés** (`vi.mock`).
-
----
-
-## 2. Inventaire des fonctionnalités, pages et rôles
-
-Rôles applicatifs (déduits de `src/lib/auth.jsx`) : **admin**, **pompiste**,
-**vendeuse**, et **gérant** (rôle par défaut, ni admin/pompiste/vendeuse).
-
-Redirection par défaut (`src/App.jsx`) : admin → `/tableau`, vendeuse → `/stock`,
-autres → `/saisie`.
-
-| Page (route) | Fichier | Rôles autorisés | Fonction métier |
-|---|---|---|---|
-| Connexion (`/`) | `Login.jsx` | tous (déconnecté) | Authentification e-mail/mot de passe |
-| Saisie du jour (`/saisie`) | `Submit.jsx` | tous | Relevés compteurs matin/16h, index cuves, versements, dépenses, photos |
-| Aide (`/aide`) | `Aide.jsx` | tous | Documentation intégrée |
-| Stock & mouvements (`/stock`) | `Stock.jsx` | tous (vue « Supérette » pour vendeuse) | Entrées, ajustements, inventaire multi-pôles (gaz/lubrifiant/supérette) |
-| Commandes (`/commandes`) | `Orders.jsx` | admin, gérant (pas pompiste/vendeuse) | Commande multi-produits + réception livraison |
-| Contrôles ANM (`/controles`) | `Inspections.jsx` | admin, gérant | Inspections réglementaires |
-| Tableau de bord (`/tableau`) | `Dashboard.jsx` | admin | KPIs, graphiques Recharts |
-| Historique des points (`/historique`) | `History.jsx` | admin | Historique des points du jour + réconciliation par pôle |
-| Saisies & photos (`/saisies`) | `Entries.jsx` | admin | Consultation des saisies + bordereaux (URLs signées) |
-| Alertes (`/alertes`) | `Alerts.jsx` | admin | Liste et traitement des alertes (cf. `ALERT_LABELS`) |
-| Point financier (`/finance`) | `Finance.jsx` | admin | Charges récurrentes, dépenses → charges, résultat |
-| Rapprochement (`/rapprochement`) | `BankRecon.jsx` | admin | Appariement versements ↔ relevés banque (tolérance 200 F, fenêtre 7 j) |
-| Vérif bordereaux (`/verif-photos`) | `OcrCheck.jsx` | admin | Contrôle OCR des bordereaux de dépense |
-| Journal d'audit (`/audit`) | `AuditLog.jsx` | admin | Diff lisible des modifications |
-| Produits & prix (`/produits`) | `Products.jsx` | admin | CRUD produits, catégories, prix |
-| Fournisseurs (`/fournisseurs`) | `Suppliers.jsx` | admin | CRUD fournisseurs |
-| Stations & équipe (`/stations`) | `Stations.jsx` | admin | CRUD stations + affectation des profils/rôles |
-
-Fonctions transverses : `NotifBanner` (bandeau de notifications non résolues),
-`StationPicker` (sélecteur de station admin / chip station fixe pour les autres).
-
----
-
-## 3. Classification par type de test
-
-| Type | Critère | Portée |
+| Fichier | Couvre | Points notables |
 |---|---|---|
-| **Unitaire** | Logique pure, sans DB ni réseau | `src/lib/format.js`, `src/lib/image.js`, seuils/constantes (`TOL=200`, `WIN=7`, listes produits par défaut), et tout futur helper pur extrait des pages |
-| **Composant** | Rendu isolé avec Supabase/cont*ext* mockés | `NotifBanner`, `StationPicker`, sous-composants présentationnels ; formulaires de `Submit`/`Stock` si extraits en composants purs |
-| **Intégration** | Nécessite un **Supabase de test** réel (RLS, RPC, vues, triggers) | `auth.jsx`, `station.jsx`, chargements de pages, écritures (`saisie`, `versement`, `commande`), génération d'alertes/notifications par le planificateur, vues `v_pole_recon_jour`, politiques RLS par rôle |
-| **E2E (Playwright)** | Parcours utilisateur complet, navigateur réel, contre un environnement seedé | Connexion par rôle, saisie du jour, versement + réconciliation, commande + réception, produit vendeuse à valider, alertes cuve, etc. |
+| `tests/format.test.js` | `fcfa`, `num`, `today`, `numFR`, `frDate`, `ALERT_LABELS` | Cas limites : vide, `null`, `NaN`, formats FR (`"4.277.213,50"`), texte non numérique → `null`. |
+| `tests/image.test.js` | `compressImage` | Branches non bloquantes : non-image, GIF, `null`, repli sur l'original si canvas indisponible. |
+| `tests/NotifBanner.test.jsx` | Composant `NotifBanner` | Supabase et le contexte station **mockés** (`vi.mock`). |
+| `tests/bankImport.test.js` | `parseCsv`, `detectColumns`, `parseMontant`, `parseDateFR`, `buildBankLines`, `categoriser` | Séparateur `;`/`,` auto-détecté, champs entre guillemets, montants FR (espace/point milliers), dates `JJ/MM/AAAA`. |
+| `tests/orderReception.test.js` | `N`, `prixAchat`, `ecartWarning` | Seuil plancher de 50 L sur l'écart réception, `force=true` ignore l'écart, prix par défaut si réglages absents. |
+| `tests/pumpStatus.test.js` | `pumpStatus` (`src/pages/Journal.jsx`) | Détection pompe "inactive" sur relevés identiques, ignore les jours sans saisie (relevé nul), fenêtre glissante des N dernières valeurs non nulles. |
+| `tests/tones.test.js` | `ALERT_TONES`, `STOCK_MOVEMENT_TONES`, `ORDER_STATUS_TONES` | Exhaustivité : les 15 types d'alerte connus, les 6 statuts de commande — un type ajouté en base sans son ton casse le test (garde-fou volontaire). |
 
 Règle appliquée : **on ne simule jamais** le comportement d'une base réelle (RLS,
-triggers, vues) dans un test unitaire. Tout ce qui en dépend est classé
-intégration/E2E et documenté ici plutôt que « fauxté ».
-
-### Détail par page
-
-- **Unitaire / composant** (faisable tout de suite, sans DB) : helpers de format,
-  compression d'image, logique d'appariement `BankRecon` si extraite en fonction pure,
-  calculs d'écarts (caisse, compteur, cuve) si extraits, mapping `ALERT_LABELS`.
-- **Intégration** (Supabase de test requis) : `Login`, `Submit`, `Stock`, `Orders`,
-  `Products`, `Suppliers`, `Stations`, `Finance`, `Dashboard`, `History`, `Entries`,
-  `Alerts`, `AuditLog`, `Inspections`, `OcrCheck`, `NotifBanner` (contre vraies notifs).
-- **E2E** : tous les parcours critiques du §5.
+triggers, vues, fonctions SECURITY DEFINER) dans un test unitaire. Toute logique qui en
+dépend est vérifiée par la méthode d'intégration décrite en §4, jamais par un mock qui
+masquerait une vraie policy RLS cassée.
 
 ---
 
-## 4. Mise en place Playwright (E2E)
+## 2. Tests fonctionnels — scénarios de référence
 
-```bash
-npm install -D @playwright/test
-npx playwright install --with-deps chromium
+Organisés par module, dans l'ordre d'usage réel d'un gérant puis d'un directeur, suivi
+du back-office PumpIT. Chaque scénario liste le **cas nominal** et les **cas limites /
+erreurs** identifiés dans l'historique réel du projet (bugs déjà rencontrés et corrigés
+— revérifier qu'ils ne reviennent pas est aussi important que le cas nominal).
+
+Contrôle d'accès transverse à vérifier sur CHAQUE module : l'application ne porte plus
+de rôles figés (admin/pompiste/vendeuse/gérant) câblés dans le routeur — chaque route
+est gardée par une **permission** (`can('view_finance')`, `can('manage_orders')`…),
+elle-même déterminée par la table `role_permissions` du rôle du profil connecté
+(`src/App.jsx`, fonction `guard`). Un rôle personnalisé créé depuis Stations & équipe →
+Rôles doit donner accès EXACTEMENT aux routes correspondant aux permissions cochées —
+ni plus (fuite d'accès), ni moins (régression d'usage). Vérifier aussi que certaines
+routes exigent en plus une **activité d'offre** (`has('finance')`, `has('prevision')`…)
+— une permission accordée sans l'offre correspondante ne doit PAS débloquer l'écran.
+
+### 2.1 Authentification et accès
+
+- Connexion e-mail/mot de passe : cas nominal, mot de passe erroné (message FR, et
+  l'échec doit être tracé dans `connexions_log`, voir §3.3), compte non approuvé.
+- Mot de passe oublié (self-service) : lien reçu, redirige vers `/reinitialiser`
+  (jamais une URL générique Supabase — régression déjà rencontrée, voir le commit
+  "Fix : lien de mot de passe du nouvel agent renvoyait vers une URL générique").
+- Règles de mot de passe (`src/lib/password.js`) : 8 caractères, majuscule, minuscule,
+  chiffre — à l'inscription ET au changement ; rappel que c'est une barrière **client**,
+  la vraie barrière doit aussi être réglée côté Supabase Auth (politique de mot de
+  passe du projet).
+- Retour sur l'onglet après mise en veille : la session ne doit PAS perdre la station
+  sélectionnée ni redémarrer l'app au complet (régression réelle déjà corrigée deux
+  fois : `TOKEN_REFRESHED`/`USER_UPDATED` ne doivent pas remettre l'app en état de
+  chargement).
+
+### 2.2 Saisie du jour (carburant, gaz, lubrifiant, dépenses, versements)
+
+- Relevés compteur matin et 16h, par machine (1 à 10 selon `stations.nombre_machines`),
+  avec photo-preuve par pompe ; obligatoire au moment "Matin"/"16h" selon le moment
+  actif. Photo bloquante uniquement si `settings.photo_obligatoire` est activé.
+- **Carburant mono-type (Essence/Gasoil)** : prix de vente toujours lu depuis
+  `settings.essence_pv`/`gasoil_pv` au moment de la saisie — jamais une valeur figée
+  côté formulaire (régression réelle : un prix changé dans Produits et prix après
+  création du brouillon du jour divergeait silencieusement de l'écart affiché, corrigé
+  par la bascule sur la valeur live).
+- **Carburant multi-types (Super 95, etc., migration_v180-183)** : une section
+  Litres/Bon/Espèces dédiée n'apparaît QUE si un type est à la fois (a) présent dans le
+  catalogue `products` catégorie carburant et (b) assigné à au moins une pompe de la
+  station via `station_machines` — vérifier l'absence totale de section pour une
+  station qui n'a pas ce type (non-régression explicite pour la majorité des clients).
+  Le prix retenu est celui du catalogue (`products.prix_vente`), jamais ressaisi.
+- Vérification en temps réel (non bloquante) : litres × prix attendu vs bon+espèces
+  déclarés, avec écart affiché en F et en rouge au-delà de 1 F de tolérance — à vérifier
+  pour Essence, Gasoil, et chaque type supplémentaire.
+- Écart décalage compteur : un index du matin inférieur au dernier relevé connu doit
+  bloquer l'envoi, **pompe par pompe** (pas seulement sur le total — régression réelle :
+  une pompe en baisse pouvait être masquée par une autre pompe en hausse dans la somme
+  globale).
+- Gaz : bouteilles vendues par taille, consigne (perçue/remboursée), retours de
+  bouteilles vides ; gaz en dépôt-vente (promo) suivi en caisse séparée (jamais mélangée
+  à `gaz_espece`). Mode de suivi par station (stock seul / vendu seul / les deux).
+- Garde anti double-clic : un double-tap sur "Envoyer" (réseau lent, téléphone bas de
+  gamme) ne doit produire qu'UN enregistrement, jamais un doublon de dépense/versement/
+  livraison/mouvement de stock (couvert par `enregistrer_saisie_jour`, transactionnel —
+  voir §3.1 pour la vérification du cloisonnement RLS de cette fonction).
+- Brouillon local (localStorage) : une saisie en cours doit survivre à un rechargement
+  inattendu de l'onglet (cas réel : la prise de photo native sur mobile peut recharger
+  l'onglet) — vérifier la restauration silencieuse, sans bannière alarmante.
+- Versement en double : même pôle + période + montant, dans la même saisie ou un autre
+  jour → avertissement avec possibilité de forcer si ce sont deux versements distincts.
+
+### 2.3 Supérette — inventaire et vente
+
+- Saisie quotidienne (vendu/reçu/périmé) avec commission réelle paramétrable par
+  station.
+- Inventaire complet multi-articles en un seul lot (pas article par article) —
+  l'écart (compté − théorique) doit être calculé à l'affichage et l'enregistrement ne
+  doit toucher QUE les articles réellement comptés.
+- Création d'article à la volée pendant l'inventaire : un profil `manage_products`
+  crée directement (statut `valide`) ; un autre profil crée en `en_attente` et notifie
+  la hiérarchie (table `notifications`, affichée par `NotifBanner`) — vérifier les deux
+  chemins, et le lot par article validé/rejeté par la hiérarchie.
+
+### 2.4 Commandes, réceptions, prévision
+
+- Commande multi-produits (carburant, gaz — recharge seule/recharge+consigne/consigne
+  seule —, lubrifiant, supérette), réception partielle puis totale.
+- Validateur de commande : correction des champs (quantité, bons/chèque, montant) dans
+  le même appel que la validation ; refus avec motif obligatoire, visible côté chef de
+  piste.
+- Écart à la réception : alerte `PERTE_LIVRAISON` au-delà du seuil (vérifier le seuil
+  plancher et le cas `force=true`, couverts par `tests/orderReception.test.js` côté
+  calcul pur — vérifier ici le déclenchement réel de l'alerte en base).
+- Suppression d'une commande : une suppression refusée par la RLS doit afficher une
+  erreur explicite, jamais fermer silencieusement le tiroir comme si elle avait réussi
+  (régression réelle déjà corrigée).
+- Prévision de commande (carburant/gaz/lubrifiant/supérette) : intervalle min–max qui
+  tient compte de ce qui est déjà en commande, pas seulement du seuil et du stock
+  courant.
+
+### 2.5 Alertes, historique, journal d'audit
+
+- Génération des 15 types d'alerte connus (`ALERT_TONES`) sur les scénarios qui les
+  déclenchent : écart de caisse, versement manquant/incomplet, stock bas, écart cuve
+  (anti-coulage), écart compteur, perte de livraison. Traitement (passage en "Traité")
+  et persistance du traitement.
+- Historique : détail jour par jour par pôle (CA, espèces, versé, écart), tiroir avec
+  relevés/dépenses/photos, export CSV avec colonne Dépenses et totaux.
+- Journal d'audit : toute modification sensible doit produire une entrée avec diff
+  lisible — vérifier au moins une modification par module majeur (prix, rôle, station).
+
+### 2.6 Point financier, rapprochement bancaire
+
+- Produits/charges/résultat : charges récurrentes + dépenses quotidiennes converties en
+  charges, report d'un mois sur l'autre, calcul du résultat et de l'impôt sur les
+  résultats (taux configurable par organisation depuis la migration multi-pays, voir
+  §2.8 — vérifier que le taux appliqué est bien celui de l'organisation du client, pas
+  une valeur par défaut globale).
+- Rapprochement bancaire : import CSV (formats FR réels, voir `tests/bankImport.test.js`
+  pour la partie calcul pur), appariement versement ↔ relevé (tolérance configurée,
+  fenêtre de jours), gestion des doublons de versement, virements/frais bancaires,
+  comparaison avec le Point financier.
+- Synchronisation Point financier ↔ Rapprochement : une mise à jour bloquée par la RLS
+  (mois verrouillé) doit être détectée et signalée, jamais annoncée comme réussie à
+  tort (régression réelle déjà corrigée : absence de `.select()` après l'update).
+
+### 2.7 Back-office PumpIT (équipe interne)
+
+- **Supervision/Statistiques** (`agent_can('supervision')`) : chiffres par client
+  (stations, factures impayées, activité) ; MRR mensuel réel (`bo_mrr_mensuel`),
+  conversion essai → payant (calculée côté front depuis les données déjà chargées),
+  répartition par pays, résultat des clients positif/négatif (`bo_resultat_organisations`,
+  même formule que le Point financier client, agrégée par organisation) — vérifier la
+  cohérence chiffrée entre le Point financier d'un client donné et sa ligne dans cette
+  vue agrégée.
+- **Clients** : fiche client, demandes de démo (sous-onglet, pas une page séparée),
+  pays/devise/taux d'impôt éditables.
+- **Équipe PumpIT / Agents** : création directe d'un compte agent (sans compte tenant
+  préalable), et rattachement d'un compte déjà existant — vérifier que le lien de
+  récupération de mot de passe n'est généré QUE pour un compte neuf (voir §3.2, c'est
+  avant tout un test de sécurité). Avertissement explicite quand "Créer un nouvel
+  agent" tombe sur un e-mail déjà attaché à un client (pas une surprise silencieuse).
+- **Performance commerciale** : clients apportés par agent, revenu généré, commission
+  due/versée (`v_solde_commission_agent`) — vérifier qu'un agent ne peut PAS s'attribuer
+  à lui-même un taux de commission (`prevent_agent_rh_self_edit`, voir §3.2).
+- **Journal d'activité** : onglets Journal back-office / Connexions / Activité clients
+  — connexions réussies ET échouées tracées, visibles uniquement avec `agent_can('agents')`.
+- **Offres** : paliers (Essentiel/Pro/Maxi), activités incluses par palier, promotions
+  par formule affichées sur le site vitrine (pumpits.fr) sans flash de contenu obsolète
+  au chargement (régression réelle déjà corrigée : distinguer "en cours de chargement"
+  de "aucune donnée").
+
+### 2.8 Multi-pays et multi-devise
+
+- Un nouveau client créé avec un `pays` différent de la valeur par défaut doit afficher
+  son symbole de devise partout dans l'app (formatage `fcfa()`, qui lit
+  `organisation.devise_symbole`) — vérifier qu'aucun montant n'affiche "F" en dur quelque
+  part dans l'UI pour ce client.
+- Taux d'impôt sur les résultats : configurable par organisation, répercuté dans le
+  Point financier ET dans son export (vérifier les 3 emplacements qui affichaient le
+  taux : libellé du compte de résultat, export CSV, paragraphe explicatif).
+
+### 2.9 Non-régression inter-rôles et inter-offres
+
+- Un profil `vendeuse` : navigation strictement limitée à ses écrans (Stock vue
+  Supérette), jamais Tableau de bord/Finance même par URL directe.
+- Un profil `directeur` (ou tout rôle personnalisé avec `view_history` mais pas
+  `view_finance`) : accès lecture Historique, aucun accès Finance — vérifier l'absence
+  totale (pas juste masqué dans le menu, l'URL directe doit aussi être bloquée côté
+  route `guard`).
+- Désactivation d'une offre (`has('prevision')` par ex.) : l'écran correspondant doit
+  disparaître immédiatement pour tous les profils de ce client, même ceux qui ont la
+  permission — l'offre prime sur la permission.
+
+---
+
+## 3. Tests de sécurité — checklist de référence
+
+Checklist structurée façon revue de sécurité applicative, organisée autour des familles
+de risque réellement rencontrées sur ce projet (chaque point cite l'incident réel
+correspondant quand il existe — ce ne sont pas des risques théoriques). L'objectif de
+chaque test est de **confirmer qu'une faille déjà corrigée ne revient pas**, et de
+vérifier la même famille de risque sur tout nouveau module.
+
+### 3.1 Isolation multi-tenant (cloisonnement entre clients)
+
+Risque central de l'application depuis le passage multi-clients (migration_v96) :
+aucune donnée d'une organisation ne doit jamais être lisible ou modifiable par un
+utilisateur d'une autre organisation, ni par un visiteur anonyme.
+
+Incidents réels déjà trouvés et corrigés — à revérifier explicitement, un par un :
+- `assistance_messages` (lecture) : la policy ne vérifiait que l'existence de la
+  demande parente, pas son appartenance — n'importe quel client pouvait lire les
+  messages (et pièces jointes, téléphone de rappel) de n'importe quel autre client en
+  itérant les identifiants. **Test** : en tant que client A, tenter de lire un message
+  dont l'id de demande appartient au client B → doit renvoyer 0 ligne.
+- `stock_movements` : policy jamais étendue au support multi-stations
+  (`profile_stations`) contrairement à `daily_reports`/`charges`/`expenses` — un
+  directeur multi-stations non-admin obtenait silencieusement 0 ligne sur toute station
+  autre que la sienne. **Test** : profil directeur avec accès à 2 stations via
+  `profile_stations`, vérifier la lecture des deux, pas seulement `station_id` du
+  profil.
+- `roles` / `role_permissions` (écriture) : tables globales hors cloisonnement
+  organisation, mais la policy utilisait `is_admin()` — vrai pour l'admin de N'IMPORTE
+  QUEL client, qui pouvait donc modifier le catalogue plateforme de rôles/permissions
+  via un appel API direct (l'écran étant lui-même réservé côté UI, l'écart UI/RLS était
+  le vrai trou). **Test** : en tant qu'admin d'un client, appeler directement l'API
+  REST sur `role_permissions` (pas via l'UI) → doit être rejeté.
+- Isolation des données d'un commercial référent (`organisations.apporte_par`) :
+  vérifier qu'un agent commercial ne voit QUE les clients qu'il a apportés, jamais
+  les autres, dans Performance commerciale ET dans toute vue de supervision qui filtre
+  par `agent_scope_visible`.
+- Personnel PumpIT (`profiles.plateforme_role` non nul) : ne doit JAMAIS apparaître
+  dans une liste d'équipe côté client (Stations & équipe, Demandes d'explication,
+  Congés & absences, Dettes du personnel), même si RLS l'autoriserait par ailleurs (cas
+  légitime d'un agent aussi réellement employé d'un client, via
+  `membre_equipe_malgre_agent`, exception explicite à tester aussi dans l'autre sens :
+  CE cas précis doit, lui, apparaître).
+
+**Méthode de test de référence** (utilisée tout au long du projet, à reproduire pour
+toute nouvelle table/fonction sensible) : une transaction SQL isolée, jamais exécutée
+contre la production sans être d'abord validée sur staging :
+
+```sql
+begin;
+-- si la table a un trigger anti-triche qui empêcherait la mise en place du scénario
+-- de test lui-même (ex. trg_prevent_approval_self_grant), le désactiver UNIQUEMENT
+-- dans cette transaction, le temps de préparer les données :
+alter table profiles disable trigger trg_prevent_approval_self_grant;
+insert into auth.users (id, email) values ('<uuid-test>', 'test@example.com');
+insert into profiles (id, organisation_id, role, approved) values ('<uuid-test>', <org_id>, 'gerant', true);
+alter table profiles enable trigger trg_prevent_approval_self_grant;
+
+-- se place dans la session comme le ferait PostgREST pour cet utilisateur :
+set local role authenticated;
+select set_config('request.jwt.claims', json_build_object('sub', '<uuid-test>', 'role', 'authenticated')::text, true);
+
+-- la vraie requête à tester, exactement comme le ferait le front :
+select * from daily_reports where station_id = <station_d_une_autre_organisation>;
+-- doit renvoyer 0 ligne
+
+rollback;  -- rien n'est jamais persisté par un test de sécurité
 ```
 
-`playwright.config.js` (esquisse) :
+Chaque test doit couvrir un **cas positif** (l'accès légitime fonctionne) ET un **cas
+négatif** (l'accès illégitime est rejeté) — un cas négatif qui réussit par accident
+(ex. parce que le profil de test a été créé admin par erreur) est le piège le plus
+fréquent de cette méthode.
 
-```js
-import { defineConfig, devices } from '@playwright/test'
+### 3.2 Élévation de privilèges
 
-export default defineConfig({
-  testDir: './e2e',
-  timeout: 30_000,
-  use: {
-    baseURL: process.env.E2E_BASE_URL || 'http://localhost:5173',
-    trace: 'on-first-retry',
-    locale: 'fr-FR',
-  },
-  webServer: {
-    command: 'npm run dev',
-    url: 'http://localhost:5173',
-    reuseExistingServer: !process.env.CI,
-  },
-  projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
-    { name: 'mobile',   use: { ...devices['Pixel 5'] } }, // les gérants saisissent au téléphone
-  ],
-})
-```
+- `admin-create-agent` (Edge Function) : quand l'e-mail saisi correspond à un compte
+  déjà existant (n'importe lequel sur la plateforme), AUCUN lien de récupération de mot
+  de passe ne doit être généré — seul le cas "compte neuf" en génère un. **Incident
+  réel** : avant correction, n'importe quel agent avec la permission `agents` pouvait
+  prendre le contrôle d'un compte client arbitraire en tapant simplement son e-mail.
+  **Test** : appeler la fonction avec l'e-mail d'un gérant client existant → vérifier
+  `deja_existant: true` et l'absence de `action_link` dans la réponse.
+- `agent_definir` : un compte déjà attaché à un tenant qui devient aussi agent PumpIT
+  doit conserver son rattachement client existant si c'est légitime (double rôle), mais
+  l'admin appelant doit être explicitement averti de ce rattachement préexistant
+  (`profil_tenant_par_email`) — jamais un rattachement silencieux et surprenant.
+- `prevent_agent_rh_self_edit` (trigger) : un agent ne peut pas s'attribuer lui-même un
+  salaire ou un taux de commission. **Test** : en tant qu'agent, tenter de modifier son
+  propre `commission_taux` → doit être rejeté, même avec la permission `agents`.
+- `prevent_demande_tampering` (trigger) : un employé répondant à une demande
+  d'explication ne peut modifier QUE sa réponse, jamais le motif ni la date limite fixés
+  par le manager. **Test** : tenter une mise à jour incluant le champ `motif` depuis le
+  compte de l'employé → doit être rejeté ou silencieusement ignoré selon la policy.
+- Rôles plateforme dérivés (`admin` dérivé de `super_admin`) : vérifier qu'un rôle
+  `admin` ne peut JAMAIS accéder à ce qui est strictement réservé à `super_admin` par
+  `is_platform_admin()` (littéralement `plateforme_role = 'super_admin'`, jamais
+  contournable par le tableau `permissions` d'un rôle dérivé) — `plateforme_roles`,
+  `roles`, `permissions`, `role_permissions`, `notification_rules`, `vitrine_contenu`
+  (écriture), `factures` (lecture). **Test** : en tant qu'agent `admin` (dérivé) avec
+  toutes les permissions cochées, tenter chacun de ces accès → doit rester rejeté.
+- `enregistrer_saisie_jour` et les autres fonctions SECURITY DEFINER qui écrivent pour
+  le compte de l'appelant (réception de commande, vente supérette) : chacune doit
+  reproduire EXACTEMENT la policy RLS qu'elle contourne, en tête de fonction (admin, ou
+  la station de l'appelant dans la fenêtre de correction autorisée) — un SECURITY
+  DEFINER sans ce contrôle explicite supprime silencieusement la protection RLS pour
+  TOUT appelant. **Test** : appeler la fonction avec `p_station_id` d'une autre station
+  que celle de l'appelant → doit lever l'exception "Non autorisé".
 
-Bonnes pratiques :
+### 3.3 Authentification et traçabilité des accès
 
-- **Sessions par rôle** : un `storageState` pré-authentifié par rôle
-  (`e2e/.auth/admin.json`, `gerant.json`, `pompiste.json`, `vendeuse.json`) généré via
-  un projet « setup » qui se connecte une fois par rôle et réutilise l'état.
-- Le front doit pointer vers le **projet Supabase de test** (`.env.test`, cf. §6),
-  jamais la production.
-- Sélecteurs stables : privilégier `getByRole`/`getByText` (UI française) ou ajouter des
-  `data-testid` sur les éléments clés ; éviter les sélecteurs CSS fragiles.
-- Réinitialiser/seed la base **avant** la suite (script de seed idempotent, cf. §6).
+- Connexions réussies ET échouées tracées dans `connexions_log` (table dédiée — le
+  journal d'auth intégré de Supabase, `auth.audit_log_entries`, n'est PAS peuplé sur ce
+  projet malgré des connexions réelles, vérifié explicitement : RLS actif, aucune
+  policy, 0 ligne). Lecture réservée à `agent_can('agents')`.
+- Lien de réinitialisation de mot de passe : doit toujours rediriger vers le domaine de
+  l'application (`https://pro.pumpits.fr`), jamais une URL par défaut Supabase
+  générique et peu compréhensible pour un gérant.
+- Politique de mot de passe Supabase Auth (configuration projet, pas seulement la
+  vérification côté client dans `src/lib/password.js`) : à contrôler périodiquement,
+  ce n'est pas versionné dans le code.
 
----
+### 3.4 Autorisation des Edge Functions
 
-## 5. Top 15 des scénarios E2E critiques à automatiser
+Risque spécifique : le gateway Supabase (`verify_jwt`) ne vérifie qu'un JWT signé
+valide — la clé publique `anon`, présente dans le bundle front-end de toute
+application, EN EST UN. Toute fonction gardée uniquement par `verify_jwt` est donc
+appelable par n'importe qui connaissant simplement l'URL publique du projet.
 
-1. **Connexion par rôle** — chaque rôle (admin, gérant, pompiste, vendeuse) se connecte
-   et atterrit sur sa page par défaut ; un mauvais mot de passe affiche l'erreur FR.
-2. **Contrôle d'accès (RBAC)** — un non-admin naviguant vers `/tableau`, `/finance`,
-   `/audit`… est redirigé vers `/saisie` (ou `/stock` pour la vendeuse).
-3. **Saisie du jour (gérant)** — relevés compteurs matin + 16h, index cuves, calcul
-   automatique des volumes vendus, enregistrement du point du jour.
-4. **Saisie avec photo** — ajout d'un bordereau de dépense (upload image compressée),
-   vérification que la photo est bien attachée et consultable côté admin (`/saisies`).
-5. **Versement + réconciliation** — saisie d'un versement, puis dans `/rapprochement`
-   appariement automatique avec un relevé banque (tolérance 200 F / fenêtre 7 j) ;
-   cas d'écart au-delà de la tolérance → non apparié.
-6. **Alerte versement manquant/incomplet** — journée sans versement (ou partiel) →
-   génération de l'alerte `VERSEMENT_MANQUANT` / `VERSEMENT_INCOMPLET`, visible dans
-   `NotifBanner` et `/alertes`, puis marquée « Traité ».
-7. **Commande multi-produits + réception** — création d'une commande (carburant essence
-   + gasoil + lubrifiants), réception partielle puis totale, mise à jour du stock et
-   détection `PERTE_LIVRAISON > 5 %`.
-8. **Produit vendeuse à valider** — la vendeuse saisit une vente/mouvement supérette qui
-   passe en attente de validation admin ; l'admin valide → stock ajusté.
-9. **Alerte cuve / écart de stock** — index cuve incohérent avec les ventes →
-   `ECART_STOCK` (coulage) et/ou `STOCK_BAS` carburant ; traitement de l'alerte.
-10. **Écart de caisse & dépense non justifiée** — dépense sans justificatif → 
-    `DEPENSE_NON_JUSTIFIEE` ; écart caisse → `ECART_CAISSE`.
-11. **Point financier** — saisie de charges récurrentes, report d'un mois sur l'autre,
-    intégration des dépenses quotidiennes en charges, calcul du résultat.
-12. **Rapprochement bancaire — import relevé** — chargement d'un relevé, appariement en
-    masse, gestion des lignes orphelines des deux côtés.
-13. **Administration produits/prix** — création/modification d'un produit et de son prix,
-    répercussion sur une nouvelle saisie/commande.
-14. **Stations & équipe** — création d'une station, affectation d'un gérant à une station,
-    vérification que le sélecteur de station (admin) et le chip (non-admin) reflètent l'affectation.
-15. **Historique & audit** — consultation de l'historique des points + réconciliation par
-    pôle (`v_pole_recon_jour`), et vérification qu'une modification apparaît dans le
-    journal d'audit avec un diff lisible.
+- `send-notification` : **incident réel** — aucun contrôle d'accès, destinataire/
+  sujet/corps venaient entièrement de l'appelant ; n'importe qui pouvait s'en servir
+  comme relais d'e-mail ouvert avec la réputation d'expéditeur PumpIT (risque de
+  blacklist du domaine pour tous les e-mails transactionnels, y compris les vrais mots
+  de passe oubliés). Corrigé par un contrôle `agent_can('notifications')` avec le jeton
+  de l'appelant. **Test** : appeler avec la clé `anon` seule (sans session agent) →
+  doit être rejeté.
+- `notification-poller`, `export-financier-mensuel` : fonctions appelées par un
+  planificateur (cron), pas par un utilisateur — **incident réel** : appelables avec la
+  seule clé `anon`, ce qui permettait de déclencher le traitement en avance/en boucle
+  et d'avancer les curseurs prématurément (alertes réelles qui arrivent juste après
+  silencieusement sautées). Corrigées en vérifiant que le rôle du JWT appelant est bien
+  `service_role` (décodage du payload du jeton déjà signé par le gateway), sans secret
+  partagé supplémentaire. **Test** : appeler avec la clé `anon` → doit être rejeté ;
+  avec le jeton `service_role` → doit fonctionner.
+- `admin-update-email`, `admin-create-agent` : vérifient, avec le jeton de l'APPELANT
+  (pas un secret statique), qu'il a la permission requise ET (pour update-email) que le
+  membre ciblé lui est visible, avant d'utiliser l'API Admin Supabase (clé
+  `service_role`, jamais exposée au navigateur). **Test** : appeler avec un jeton d'un
+  profil sans la permission → doit être rejeté.
+- Toute NOUVELLE Edge Function doit répondre à la question : "si quelqu'un l'appelle
+  avec seulement la clé `anon`, que peut-il faire ?" avant mise en production — c'est la
+  question qui a révélé les 3 incidents ci-dessus.
 
-Scénarios secondaires (à ajouter ensuite) : contrôles ANM (`/controles`), vérif OCR des
-bordereaux (`/verif-photos`), notifications du planificateur 9h/17h, multi-station.
+### 3.5 Stockage (Storage) et pièces jointes
 
----
+- Bucket `bordereaux` : limité en taille (10 Mo) et en types MIME (images réellement
+  utilisées) au niveau Storage, pas seulement par une suggestion `accept="image/*>` côté
+  formulaire (qui n'est qu'une aide de navigateur, pas une barrière).
+- Policies de bucket cloisonnées par organisation/station — **incident réel évité** :
+  un fichier `storage_policies.sql` orphelin (non référencé par aucune migration
+  numérotée) contenait des policies NON cloisonnées (`bucket_id = 'bordereaux'` sans
+  vérification d'organisation), supprimé avant d'avoir été exécuté par erreur.
+  **Test** : vérifier qu'aucun fichier SQL de policies de ce type ne traîne hors du
+  dossier de migrations numérotées.
+- URLs signées (photos de bordereaux/compteurs) : durée de validité limitée, jamais
+  d'URL publique permanente sur un document contenant potentiellement des informations
+  sensibles.
 
-## 6. Base Supabase de test jetable + seed (intégration & E2E)
+### 3.6 Intégrité transactionnelle (argent et stock)
 
-Objectif : une base **éphémère**, isolée de la production, réinitialisable, seedée avec
-des données déterministes (une station, un utilisateur par rôle, produits, quelques
-journées de saisie).
+- `enregistrer_saisie_jour`, `receptionner_commande`, `enregistrer_vente_superette_jour` :
+  chacune regroupe une séquence d'écritures multi-tables en UNE SEULE transaction
+  Postgres (migration_v122) — **incident réel évité** : avant, ces séquences étaient
+  plusieurs appels PostgREST séparés depuis le navigateur, et un timeout/une coupure
+  réseau en plein milieu pouvait laisser une incohérence argent/stock (cas réel
+  documenté : réception enregistrée mais stock jamais mis à jour, bloqué par RLS en
+  silence). **Test** : simuler un payload qui échoue à mi-parcours (ex. contrainte
+  violée sur une des tables cibles) → vérifier qu'AUCUNE des tables n'est modifiée
+  (atomicité réelle, pas seulement en théorie).
+- Idempotence : un second appel identique (double-clic, retry réseau) ne doit jamais
+  dupliquer une ligne — vérifié par delete-puis-insert dans la même transaction.
 
-### Option A — Supabase local (recommandé pour la CI)
+### 3.7 Validation des entrées côté RPC
 
-```bash
-npm install -D supabase            # ou brew install supabase/tap/supabase
-supabase init                      # si non déjà fait
-supabase start                     # démarre Postgres + Auth + Storage en Docker
-supabase db reset                  # applique migrations supabase/*.sql + seed
-```
-
-- `supabase start` expose une URL locale et une clé anon → à placer dans `.env.test`
-  (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`).
-- Les migrations SQL du dossier `supabase/` (schéma, vues comme `v_pole_recon_jour`,
-  triggers, RLS) sont appliquées automatiquement, ce qui garantit une parité avec la prod.
-- `supabase db reset` rejoue tout **+ le seed** → base propre à chaque exécution.
-
-### Option B — Projet Supabase cloud dédié « test »
-
-- Un projet Supabase séparé (jamais la prod), ses secrets stockés dans le CI
-  (GitHub Actions secrets), un script de reset+seed exécuté avant la suite.
-
-### Seed déterministe
-
-Créer `supabase/seed.sql` (ou réutiliser/adapter `load_seed.mjs` déjà présent à la racine) :
-
-- 1 station de test (`Station Test`).
-- 4 comptes Auth : `admin@test`, `gerant@test`, `pompiste@test`, `vendeuse@test` avec
-  profils/rôles et `station_id` renseignés.
-- Catalogue produits (essence, gasoil, gaz, lubrifiants, articles supérette) + prix.
-- 2–3 journées de saisie complètes pour alimenter historique, finance et rapprochement.
-
-Le seed doit être **idempotent** (upsert / `on conflict do nothing`) pour pouvoir être
-rejoué. Ne jamais pointer les scripts `test_*.mjs` de la racine (anciens scripts manuels)
-vers la production.
-
-### Sécurité des tests d'intégration
-
-- Utiliser la **clé anon** (pas la `service_role`) côté front pour tester réellement les
-  politiques **RLS** par rôle.
-- Un helper de connexion par rôle (`signInWithPassword`) réutilisable entre tests.
-
----
-
-## 7. Feuille de route de couverture (par phases)
-
-### Phase 0 — Socle (FAIT ✅)
-- Vitest + jsdom + Testing Library installés et configurés.
-- Tests unitaires `format.js` + `image.js` (cas limites).
-- 1 test composant (`NotifBanner`) avec Supabase mocké.
-- `npm run test:run` vert en CI.
-
-### Phase 1 — Élargir l'unitaire (sans DB)
-- Extraire en fonctions pures la logique métier enfouie dans les pages (calcul des
-  volumes vendus, écarts caisse/compteur/cuve, appariement `BankRecon`, seuils d'alerte)
-  puis les couvrir par des tests unitaires. *(Nécessite de refactorer `src/pages/*`,
-  actuellement modifiés par un autre process — à coordonner.)*
-- Tests composant supplémentaires : `StationPicker`, éléments de formulaire présentationnels.
-- Ajouter `@vitest/coverage-v8` et fixer un seuil (ex. lignes ≥ 70 % sur `src/lib`).
-
-### Phase 2 — Intégration (Supabase de test)
-- Mettre en place Supabase local + seed (§6) et un `.env.test`.
-- Tests d'intégration : `auth.jsx`/`station.jsx`, RLS par rôle, chargement des pages
-  clés, écritures (saisie, versement, commande), génération d'alertes/notifications,
-  vues de réconciliation.
-- Brancher ces tests dans un projet Vitest séparé (env `node`, pas jsdom) ou via des
-  scripts dédiés, exécutés contre l'instance locale.
-
-### Phase 3 — E2E Playwright
-- Installer Playwright + sessions par rôle (§4).
-- Automatiser les 15 scénarios critiques (§5) contre la base seedée.
-- Exécution en CI (Chromium + profil mobile), traces sur échec.
-
-### Phase 4 — Intégration continue & qualité
-- Pipeline CI : `npm run test:run` (unitaire) sur chaque PR ; intégration + E2E sur la
-  branche principale / nightly (Supabase local en service Docker).
-- Rapports de couverture + tendance ; budget de non-régression sur les alertes et la
-  finance (les zones à plus fort risque métier).
-- Données de test versionnées et idempotentes ; aucun test flaky toléré.
+- Toute fonction SECURITY DEFINER qui accepte un `jsonb` arbitraire en entrée
+  (`p_payload`, `p_expenses`, `p_deliveries`...) le convertit via `jsonb_populate_record`
+  / `jsonb_to_recordset` puis liste EXPLICITEMENT les colonnes effectivement insérées —
+  jamais un `insert into ... select * from jsonb_populate_record(...)` qui permettrait à
+  l'appelant d'écrire dans une colonne non prévue (ex. `organisation_id`,
+  `created_by`) simplement en l'ajoutant au payload JSON envoyé depuis le navigateur.
+  **Test** : envoyer un payload contenant une clé `organisation_id` ou `created_by`
+  différente de la session de l'appelant → doit être ignorée (pas écrite).
+- Catégories/types texte libres acceptés par une fonction (ex. `categorie`,
+  `pole`) : vérifier qu'ils retombent sur une valeur par défaut connue
+  (`coalesce(x.categorie, 'AUTRE')`) plutôt que d'accepter une valeur arbitraire qui
+  casserait un filtre ailleurs dans l'application.
 
 ---
 
-## 8. Résumé exécution
+## 4. Méthode et environnements de test
 
-```bash
-# Unitaire (headless, CI) — 30 tests verts aujourd'hui
-npm run test:run
+- **Jamais directement en production.** Toute vérification fonctionnelle ou de
+  sécurité passe d'abord par l'environnement **staging** (projet Supabase séparé), y
+  compris pour une migration SQL déjà validée par relecture — l'exécution réelle est le
+  seul test qui compte.
+- **Comparaison avant/après sur des données réelles** pour toute migration qui modifie
+  une fonction ou une vue déjà utilisée en production (ex. `v_ventes_mensuelles`) :
+  capturer la sortie avant la migration, rejouer la même requête après, `diff` — un
+  écart signale une régression même sur des cas non anticipés par les scénarios ci-
+  dessus.
+- **Transactions de test toujours terminées par `rollback`** (sécurité) sauf quand un
+  profil de test synthétique doit être réutilisé entre plusieurs vérifications dans la
+  même session de travail — dans ce cas, le créer explicitement hors transaction sur
+  **staging uniquement**, jamais en production.
+- **Comptes de test** : utiliser des UUID et e-mails manifestement fictifs
+  (`test-xxx@example.com`), jamais une donnée pouvant être confondue avec un vrai
+  client.
 
-# Unitaire en watch (développement)
-npm run test
+---
 
-# (à venir) intégration contre Supabase local
-supabase start && supabase db reset && npm run test:run
+## 5. Couverture actuelle vs manquante (synthèse)
 
-# (à venir) E2E
-npx playwright test
-```
+| Catégorie | Couverture |
+|---|---|
+| Unitaire (logique pure) | **Automatisée**, 7 fichiers, CI (`npm run test:run`). |
+| Fonctionnel | **Scénarios documentés (§2)**, exécution manuelle. Aucune automatisation E2E en place. |
+| Sécurité (RLS, élévation de privilèges, Edge Functions) | **Checklist documentée (§3)**, vérifiée au cas par cas lors de chaque changement touchant une zone sensible (méthode §4) ; aucun scan automatisé ni suite rejouable en continu. |
+| Intégration (RPC contre une vraie base) | Vérifiée ponctuellement avant chaque déploiement sensible (méthode §4), pas de suite versionnée rejouable. |
+
+## 6. Pistes d'automatisation future (non engagées)
+
+Si une automatisation est décidée un jour, l'ordre de priorité recommandé, du plus
+rentable au moins rentable compte tenu de ce qui existe déjà :
+
+1. **Extraire en fonctions pures** la logique métier encore enfouie dans les pages
+   (écarts caisse/compteur/cuve non encore extraits) pour l'ajouter à la couche
+   unitaire déjà en place — coût faible, bénéfice immédiat.
+2. **Rejouer la checklist sécurité (§3) en scripts SQL versionnés** (le modèle de
+   transaction du §4 s'y prête directement) plutôt qu'à la main à chaque fois — c'est
+   la case la plus proche d'être automatisable sans nouvel outillage.
+3. **E2E (Playwright)** sur les parcours les plus critiques du §2 (saisie du jour,
+   validation de commande, rapprochement) contre une base Supabase locale ou staging
+   seedée — le chantier le plus coûteux à mettre en place (infrastructure de seed,
+   sessions par rôle), à envisager seulement si la fréquence de régression manuelle le
+   justifie.
