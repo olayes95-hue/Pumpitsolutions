@@ -57,9 +57,21 @@ Deno.serve(async (req) => {
       // arbitraire en tapant juste son e-mail, en plus de le rattacher à l'équipe PumpIT. Le
       // rattachement seul (agent_definir) ne touche jamais au mot de passe — on s'arrête là.
       if (!/already.*registered/i.test(createErr.message)) return json({ error: createErr.message }, 400)
+
+      // Signalement utilisateur : un agent créé ainsi s'est retrouvé rattaché au client dont il
+      // était déjà gérant, sans que l'admin le sache (agent_definir ne touche jamais à
+      // l'organisation/au rôle tenant — comportement voulu pour un vrai double rôle, mais
+      // silencieux). On regarde donc AVANT d'agir si ce compte a déjà des données tenant, pour
+      // le dire clairement à l'admin plutôt que de laisser la surprise.
+      const { data: existant } = await sb.rpc("profil_tenant_par_email", { p_email: email })
+      const info = existant?.[0]
+
       const { error: defErr } = await asCaller.rpc("agent_definir", { p_email: email, p_role: role })
       if (defErr) return json({ error: defErr.message }, 400)
-      return json({ ok: true, deja_existant: true })
+      return json({
+        ok: true, deja_existant: true,
+        rattachement_tenant: info?.organisation_id ? { organisation: info.organisation_nom, role: info.role } : null,
+      })
     }
 
     // handle_new_user (trigger sur auth.users) vient de rattacher ce compte à une organisation

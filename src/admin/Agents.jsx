@@ -134,7 +134,9 @@ export default function Agents() {
     setBusy(false)
     if (error || data?.error) return fail(data?.error || await edgeErrorMessage(error))
     setErr(''); setMsg(data.deja_existant
-      ? 'Un compte existait déjà avec cet e-mail — rattaché à l\'équipe PumpIT, sans toucher à son mot de passe. S\'il doit le réinitialiser, il utilise "Mot de passe oublié" sur l\'écran de connexion.'
+      ? (data.rattachement_tenant
+        ? `Attention : ce compte était déjà « ${data.rattachement_tenant.role} » chez ${data.rattachement_tenant.organisation} — rattaché à l'équipe PumpIT EN PLUS de ça (double rôle), sans toucher à son mot de passe. Si ce n'est pas voulu, utilisez une autre adresse e-mail.`
+        : 'Un compte existait déjà avec cet e-mail — rattaché à l\'équipe PumpIT, sans toucher à son mot de passe. S\'il doit le réinitialiser, il utilise "Mot de passe oublié" sur l\'écran de connexion.')
       : 'Compte créé — transmettez le lien ci-dessous au nouvel agent pour qu\'il choisisse son mot de passe.')
     setLienInvite(data.deja_existant ? '' : (data.action_link || ''))
     setNf({ email: '', role: 'support' })
