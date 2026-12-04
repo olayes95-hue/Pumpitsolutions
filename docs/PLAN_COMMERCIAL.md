@@ -1,11 +1,9 @@
-# Plan commercial & opérationnel — brouillon de travail
+# Plan commercial & opérationnel
 
 *Faire de l'outil de gestion de station un produit vendable à d'autres stations, sans perturber la production actuelle (Beaurivage, Vedoko).*
 
-**Statut** : Brouillon v1 — à valider ensemble.
-**Portée** : commercial + opérationnel. Le chantier technique (fondation multi-tenant) est traité séparément, sur un environnement à part, sans impact sur la prod actuelle.
-
-Version mise en forme (lecture recommandée) : voir l'artifact publié en session.
+**Statut** : v2 (2026-12-04) — la fondation multi-tenant et multi-pays décrite comme chantier futur en v1 est désormais construite et en production (organisations.pays/devise_symbole/taux_impot_resultat). Les sections ci-dessous sont mises à jour en conséquence ; les décisions encore ouvertes restent listées en §11.
+**Portée** : commercial + opérationnel. Voir aussi `BUSINESS_MODEL.md` (modèle d'affaires formalisé) et `STRATEGIE_MARKETING.md` (positionnement, messages, canaux) — ce document reste la référence pour la feuille de route commerciale et les prix.
 
 ---
 
@@ -30,7 +28,7 @@ Ordre de vente recommandé :
 
 Profil type : station-service multi-pôles (carburant + gaz + lubrifiant + souvent supérette), gérée à distance par un propriétaire non présent au quotidien, avec un gérant salarié en première ligne — configuration à risque de fuite élevé, donc valeur perçue forte.
 
-Démarrer au Bénin ; chaque nouveau marché (Afrique de l'Ouest francophone) ajoute de la complexité (devise, taxation, paiement) à absorber une fois la version multi-tenant stable.
+Démarré au Bénin ; la fondation multi-tenant et multi-pays (devise, taux d'impôt sur les résultats par pays) est désormais construite et en production — chaque nouveau marché d'Afrique de l'Ouest francophone se configure donc au niveau du client (pays/devise/fiscalité par organisation), sans nouveau chantier technique. Reste hors périmètre à ce jour : la langue de l'interface (toujours français uniquement) et les moyens de paiement locaux par pays (facturation pensée Mobile Money Bénin, voir §8).
 
 ## 4. Canaux de distribution
 
@@ -45,36 +43,38 @@ Risque du tout-partenariat : dépendance à un seul acteur, cycle de décision p
 
 ## 5. Modèle de prix
 
-Trois paliers, montants arrêtés (2026-08-12) — **à confronter aux 3-5 premières conversations clients réelles**, ajustables après. Logique : écart modéré Essentiel→Pro (×1,6), écart plus large Pro→Complet (×1,75) car ce dernier vise un public différent (multi-stations, structure organisée) avec une capacité budgétaire plus large. Le palier du milieu (Pro) est celui mis en avant — effet d'ancrage classique (« stratégie McDo ») : un Complet nettement plus cher rend Pro évident sans paraître décoratif, puisque Complet reste un produit crédible pour un vrai acheteur (pas un leurre pur).
+Trois paliers — montants **à jour au 2026-12-04, alignés sur la grille réellement en production** (`formules`, modifiable depuis le backoffice PumpIT > Offres ; toute évolution de prix s'y fait directement, ce document doit simplement rester synchronisé après coup). Logique de construction : écart modéré Essentiel→Pro (×2), écart plus resserré Pro→Maxi (×1,7) — le palier du milieu (Pro) reste celui mis en avant (effet d'ancrage, « stratégie McDo ») : un Maxi nettement plus cher rend Pro évident sans paraître décoratif, puisque Maxi reste un produit crédible pour un vrai acheteur (pas un leurre pur).
 
 **Essentiel — 25 000 F/mois**
 - Saisie quotidienne (gérant, vendeuse, pompiste)
-- Stock temps réel & autonomie
+- Stock temps réel & autonomie, inventaire par comptage
 - Commandes & réceptions
 - Écart de caisse & versement manquant (alertes les moins coûteuses à produire)
 - Historique des points
 
-**Pro — 40 000 F/mois** ⭐ palier recommandé — tout l'Essentiel, plus :
+**Pro — 50 000 F/mois** ⭐ palier recommandé — tout l'Essentiel, plus :
 - Alertes anti-fraude complètes (anti-coulage cuve, écart compteur)
 - Prévision de commande
 
-**Complet — 70 000 F/mois** — tout Pro, plus :
+**Maxi — 85 000 F/mois** — tout Pro, plus :
 - Point financier & rapprochement bancaire
 - Vérification OCR des bordereaux
 - Export & audit complet
 - Idéal multi-stations ; sert aussi de base de négociation pour un tarif partenariat volume (compagnie pétrolière)
 
-Point clé qui corrige une version précédente du plan : même le palier Essentiel délivre une partie de la promesse de vente (« je détecte les fuites d'argent ») via les alertes caisse/versement — plus de palier bas qui ne tient pas le discours commercial. Le partenariat compagnie pétrolière négocie un tarif volume séparé, ancré sur Complet, pas cette grille publique.
+Point clé qui corrige une version précédente du plan : même le palier Essentiel délivre une partie de la promesse de vente (« je détecte les fuites d'argent ») via les alertes caisse/versement — plus de palier bas qui ne tient pas le discours commercial. Le partenariat compagnie pétrolière négocie un tarif volume séparé, ancré sur Maxi, pas cette grille publique.
+
+Les trois paliers peuvent en outre bénéficier d'une **promotion temporaire** (remise annuelle ou mensuelle, affichée automatiquement sur pumpits.fr avec le gain chiffré pour le client — voir Offres au backoffice).
 
 ## 6. Feuille de route commerciale
 
 | Horizon | Étape | Objectif |
 |---|---|---|
-| Semaines 1-2 | Valider le prix | 3-5 conversations propriétaires de station — tester la fourchette, pas juste la présenter |
-| Semaines 2-4 | Identifier le partenaire pilote | Lister les compagnies pétrolières accessibles, préparer une démo basée sur les vraies données |
-| Semaines 3-6 | Fondation technique (en parallèle) | Chantier multi-tenant sur environnement séparé — ne bloque pas la prospection |
-| Mois 2-3 | Premier client hors Beaurivage | Valider l'onboarding réel, pas juste la démo |
-| Mois 3-6 | Signer le partenariat | Déploiement progressif sur le réseau du partenaire |
+| Fait | Fondation technique | Multi-tenant, multi-pays (devise/fiscalité), catalogue carburant multi-types — tout en production |
+| En cours | Valider le prix | 3-5 conversations propriétaires de station — tester la fourchette (25k/50k/85k), pas juste la présenter |
+| En cours | Identifier le partenaire pilote | Lister les compagnies pétrolières accessibles, préparer une démo basée sur les vraies données |
+| Prochaine étape | Premier client hors Beaurivage/Vedoko | Valider l'onboarding réel (création de compte agent direct, support), pas juste la démo |
+| Puis | Signer le partenariat | Déploiement progressif sur le réseau du partenaire |
 
 ## 7. Organisation & ressources
 
