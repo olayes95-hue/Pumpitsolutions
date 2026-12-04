@@ -48,6 +48,7 @@ function useSectionsAccessibles() {
     (ok('view_ocr_check') && has('bordereaux')) && { to: '/verif-photos', label: 'Bordereaux', desc: 'Vérifier les photos de versement par lecture automatique.' },
     ok('view_alerts') && { to: '/alertes', label: 'Alertes', desc: 'Écarts de caisse, versements manquants, stocks bas.' },
     ok('view_history') && { to: '/historique', label: 'Historique', desc: 'Toutes les journées saisies, station par station.' },
+    ok('view_stock') && { to: '/stock', label: 'Stock et mouvements', desc: "Niveaux de stock, mouvements et inventaires (gaz, lubrifiant, supérette)." },
     (ok('view_prevision') && has('prevision')) && { to: '/prevision', label: 'Prévision de commande', desc: 'Quand et combien commander, selon le rythme de consommation.' },
     (ok('manage_stations_config') || ok('manage_team')) && { to: '/stations', label: 'Stations et équipe', desc: 'Comptes, rôles et paramètres des stations.' },
     (ok('view_audit_log') && has('audit')) && { to: '/audit', label: "Journal d'audit", desc: 'Historique de toutes les modifications effectuées dans l’application.' },
@@ -103,9 +104,15 @@ export default function Aide() {
           <li>Un article abîmé ou expiré : saisissez-le en <b>périmé</b>.</li>
           <li>Envoyez — recommencez à tout moment dans la journée, la dernière saisie remplace la précédente.</li>
         </StepPanel>
+        <StepPanel n={2} title="Inventaire supérette" action={<Button size="sm" onClick={() => nav('/stock')}>Aller à Stock</Button>}>
+          <li>Sur <b>Stock</b>, ouvrez « Faire l'inventaire » : comptez et saisissez la quantité réelle de chaque article, par catégorie ou en recherchant par nom — plus rapide que de passer produit par produit en vente du jour.</li>
+          <li>L'écart entre la quantité comptée et le stock théorique est affiché immédiatement, article par article.</li>
+          <li>Un article compté n'existe pas dans la liste ? Créez-le directement depuis l'inventaire (un par un ou par lot) — il part en <b>attente de validation</b> auprès de la direction, comme pour une vente.</li>
+        </StepPanel>
         <Panel title="Questions fréquentes">
           <Faq q="J'ai ajouté un produit qui n'existe pas encore ?">Il apparaît immédiatement dans votre liste, mais reste « en attente » jusqu'à ce qu'un administrateur le valide depuis Produits & prix.</Faq>
           <Faq q="Je me suis trompée sur une quantité ?">Resaisissez le bon chiffre pour ce produit et renvoyez — tant que vous êtes dans {joursTxt}.</Faq>
+          <Faq q="À quoi sert l'inventaire si je saisis déjà les ventes chaque jour ?">La vente du jour suit les mouvements (vendu/reçu/périmé) ; l'inventaire vérifie le stock RÉEL compté à un instant donné et corrige l'écart — à faire au moins une fois à l'ouverture d'une station, puis régulièrement.</Faq>
           <Faq q="Mot de passe oublié ?">Cliquez « Mot de passe oublié ? » sur l'écran de connexion : un lien de réinitialisation vous est envoyé par e-mail.</Faq>
           <Faq q="« Compte en attente de validation » ?">Votre compte est créé. La direction doit encore le valider et vous attribuer une station : prévenez-la.</Faq>
         </Panel>
@@ -152,6 +159,7 @@ export default function Aide() {
 
         <StepPanel n={2} title="16 h — ventes & compteurs" action={<Button size="sm" onClick={() => nav('/saisie?moment=apres-midi')}>Aller à Saisie du jour</Button>}>
           <li><b>Ventes carburant de la veille</b> : litres, puis séparez <b>Bon</b> / <b>Espèces</b>.</li>
+          <li>Si la station vend un type de carburant en plus d'Essence/Gasoil (ex. Super 95), sa propre section apparaît automatiquement ici — seulement si un administrateur l'a ajouté au catalogue <b>et</b> assigné à une pompe (Stations & équipe).</li>
           <li><b>Relevés 16 h</b> : index de chaque pompe <b>+ photo</b>. <b>Obligatoire</b> pour envoyer.</li>
           <li><b>Gaz vendu</b> (bouteilles, dont la part avec consigne) <b>et Lubrifiants vendus</b> (quantité par référence) — sert à calculer la vraie commission, pas juste une estimation.</li>
           <li>Recettes espèces des autres pôles (gaz, lubrifiant, supérette).</li>
@@ -167,6 +175,12 @@ export default function Aide() {
         <Panel title="Réception d'une commande" actions={<Button size="sm" onClick={() => nav('/commandes')}>Aller aux Commandes</Button>}>
           <p style={{ font: '400 15px/1.5 var(--font-ui)', color: 'var(--text-body)', margin: 0 }}>
             Une commande peut arriver <b>à n'importe quel moment de la journée</b>, pas seulement le soir. Sur Saisie du jour, appuyez sur <b>« J'ai reçu une commande »</b> en haut de la page : la liste des commandes en attente apparaît, choisissez <b>Réceptionner</b> → cuve avant puis après. Le stock se met à jour seul.
+          </p>
+        </Panel>
+
+        <Panel title="Inventaire supérette" actions={<Button size="sm" onClick={() => nav('/stock')}>Aller à Stock</Button>}>
+          <p style={{ font: '400 15px/1.5 var(--font-ui)', color: 'var(--text-body)', margin: 0 }}>
+            Sur <b>Stock</b>, « Faire l'inventaire » permet de compter et saisir la quantité réelle de chaque article (par catégorie ou recherche par nom), avec l'écart affiché immédiatement. Un article absent de la liste peut être créé à la volée (un par un ou par lot) — il part en <b>attente de validation</b> auprès de la direction.
           </p>
         </Panel>
 
@@ -194,6 +208,7 @@ export default function Aide() {
           <Faq q="« Journée verrouillée »">La journée est en dehors de la fenêtre autorisée ({joursTxt}) : demandez à la direction de la corriger.</Faq>
           <Faq q="« Relevés 16 h obligatoires »">Remplissez l'index de chaque pompe avant d'envoyer le point de 16 h.</Faq>
           <Faq q="Réceptionner une livraison de carburant ?">À tout moment : sur Saisie du jour, bouton « J'ai reçu une commande » en haut de page → Réceptionner → cuve avant puis après. Le stock se met à jour seul.</Faq>
+          <Faq q="Pourquoi je ne vois pas de section pour un type de carburant en plus d'Essence/Gasoil ?">Elle n'apparaît que si la direction a ajouté ce type au catalogue (Produits & prix) ET l'a assigné à au moins une pompe de votre station (Stations & équipe) — sans ça, rien ne change dans votre saisie.</Faq>
           <Faq q="Mot de passe oublié ?">Cliquez « Mot de passe oublié ? » sur l'écran de connexion : un lien de réinitialisation vous est envoyé par e-mail.</Faq>
           <Faq q="« Compte en attente de validation » ?">Votre compte est créé. La direction doit encore le valider et vous attribuer une station : prévenez-la.</Faq>
         </Panel>
