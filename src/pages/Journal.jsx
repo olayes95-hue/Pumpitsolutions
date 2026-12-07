@@ -74,7 +74,7 @@ export default function Journal() {
       supabase.from('v_alerts').select('*').eq('station_id', stationId).gte('report_date', cutoff60).lte('report_date', day),
       supabase.from('alert_dismissals').select('report_date,type').eq('station_id', stationId),
       supabase.from('fuel_orders').select('id', { count: 'exact', head: true }).eq('station_id', stationId).in('statut', ['lancee', 'partielle']),
-      supabase.from('settings').select('pompe_inactive_apres').eq('id', 1).maybeSingle(),
+      supabase.from('settings').select('pompe_inactive_apres').maybeSingle(),
       supabase.from('daily_reports').select(['report_date', ...machineNums(MAX_MACHINES).flatMap(n => [`e${n}`, `g${n}`])].join(',')).eq('station_id', stationId).order('report_date', { ascending: false }).limit(60),
       supabase.from('v_latest_stock').select('bons_restant,bons_utilises_depuis').eq('station_id', stationId).maybeSingle(),
     ])

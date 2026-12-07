@@ -142,7 +142,7 @@ export default function Orders() {
     } catch (e) { setErr(e.message || String(e)) } finally { setPriceReqBusy(false) }
   }
   useEffect(() => { load() }, [stationId])
-  useEffect(() => { supabase.from('settings').select('*').eq('id', 1).maybeSingle().then(({ data }) => data && setSettings(data)) }, [])
+  useEffect(() => { supabase.from('settings').select('*').maybeSingle().then(({ data }) => data && setSettings(data)) }, [])
   useEffect(() => { supabase.from('products').select('*').eq('actif', true).order('ordre').then(({ data }) => setProducts(data || [])) }, [])
   useEffect(() => { if (!stationId) return; supabase.from('v_latest_stock').select('bons_restant').eq('station_id', stationId).maybeSingle().then(({ data }) => setBonsRestant(N(data?.bons_restant))) }, [stationId])
   const pa = (produit) => produit === 'gasoil' ? N(settings.gasoil_pa) : N(settings.essence_pa)

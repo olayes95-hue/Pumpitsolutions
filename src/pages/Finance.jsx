@@ -112,7 +112,7 @@ export default function Finance() {
       supabase.from('v_ventes_mensuelles').select('*').eq('station_id', stationId).order('mois'),
       supabase.from('charges').select('*').eq('station_id', stationId),
       supabase.from('expenses').select('report_date,categorie,montant').eq('station_id', stationId),
-      supabase.from('settings').select('*').eq('id', 1).maybeSingle(),
+      supabase.from('settings').select('*').maybeSingle(),
       supabase.from('v_pertes_mensuelles').select('*').eq('station_id', stationId),
       supabase.from('v_stock_valeur').select('*').eq('station_id', stationId),
       supabase.from('v_latest_stock').select('bons_restant,ess_stock,gas_stock').eq('station_id', stationId).maybeSingle(),

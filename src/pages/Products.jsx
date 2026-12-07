@@ -87,7 +87,7 @@ export default function Products() {
   }
   useEffect(() => { load() }, [])
   useEffect(() => { loadMesDemandes() }, [peutProposer, session?.user?.id])
-  useEffect(() => { supabase.from('settings').select('*').eq('id', 1).maybeSingle().then(({ data }) => setSettings(data || {})) }, [])
+  useEffect(() => { supabase.from('settings').select('*').maybeSingle().then(({ data }) => setSettings(data || {})) }, [])
   // Marge = prix de vente − prix d'achat : ce n'est pas une donnée saisie indépendamment,
   // juste l'écart entre deux prix déjà renseignés ci-dessus — jamais modifiable à la main.
   // L'essence sert de référence pour marge_unitaire (colonne unique côté base, voir
@@ -101,7 +101,7 @@ export default function Products() {
       essence_pv: numFR(settings.essence_pv), gasoil_pv: numFR(settings.gasoil_pv),
       marge_unitaire: margeEssence ?? margeGasoil ?? 0,
       essence_pa: numFR(settings.essence_pa), gasoil_pa: numFR(settings.gasoil_pa),
-    }).eq('id', 1)
+    })
     error ? setErr(error.message) : flash('Prix carburant enregistrés')
   }
   useEffect(() => { setPage(1) }, [cat, search])

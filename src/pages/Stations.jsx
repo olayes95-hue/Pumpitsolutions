@@ -71,7 +71,7 @@ export default function Stations() {
       // — sauf exception explicite (membre_equipe_malgre_agent, migration_v164 : un agent AUSSI
       // réellement employé de cette station, ex. Loique chez YTRYFA).
       supabase.from('profiles').select('id, full_name, role, station_id, approved, contrat_type, contrat_fin, cnss_declare, assurance_maladie_fin, visite_medicale_le, visite_medicale_mois, salaire_mensuel').or('plateforme_role.is.null,membre_equipe_malgre_agent.eq.true').order('full_name'),
-      supabase.from('settings').select('*').eq('id', 1).maybeSingle(),
+      supabase.from('settings').select('*').maybeSingle(),
       supabase.from('roles').select('*').order('created_at'),
       supabase.from('permissions').select('*').order('category').order('label'),
       supabase.from('role_permissions').select('*'),
@@ -252,7 +252,7 @@ export default function Stations() {
       jours_correction_gerant: Math.max(0, num(settings.jours_correction_gerant) ?? 2),
       deconnexion_auto_heures: Math.max(1, num(settings.deconnexion_auto_heures) ?? 24),
       photo_obligatoire: !!settings.photo_obligatoire,
-    }).eq('id', 1)
+    })
     error ? fail(error) : flash('Prix enregistrés')
   }
 

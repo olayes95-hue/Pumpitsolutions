@@ -42,7 +42,7 @@ export default function Prevision() {
         // de recommander ce qui est déjà en route (voir enCoursRestant plus bas).
         supabase.from('fuel_orders').select('id').eq('station_id', stationId).in('statut', ['proposee', 'validee', 'lancee', 'partielle']),
         supabase.from('v_order_reception').select('order_id,categorie,produit,reste').eq('station_id', stationId),
-        supabase.from('settings').select('essence_pa,gasoil_pa').eq('id', 1).maybeSingle(),
+        supabase.from('settings').select('essence_pa,gasoil_pa').maybeSingle(),
         // Financement disponible pour commander : bons restants + solde bancaire suivi
         // (Point financier → Compte bancaire).
         supabase.from('v_compte_bancaire').select('solde_actuel').eq('station_id', stationId).maybeSingle(),
