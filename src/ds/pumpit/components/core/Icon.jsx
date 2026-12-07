@@ -13,7 +13,10 @@ import {
 
 // Registre explicite : n'importer que les icônes utilisées garde le bundle léger.
 // Toute nouvelle icône doit être ajoutée ici (import nommé + entrée du registre).
-const REGISTRY = {
+// Exporté (en plus du composant) pour que tests/iconRegistry.test.js puisse comparer les noms
+// réellement utilisés dans le code à ce qui existe ici — un nom absent ne lève aucune erreur
+// à l'exécution (voir Icon() plus bas, `return null`), donc rien d'autre ne l'aurait détecté.
+export const REGISTRY = {
   'file-pen-line': FilePenLine, 'circle-question-mark': CircleQuestionMark,
   package: Package, 'shopping-cart': ShoppingCart, truck: Truck, 'shield-check': ShieldCheck, 'shield-alert': ShieldAlert,
   'layout-dashboard': LayoutDashboard, 'calendar-days': CalendarDays, 'folder-open': FolderOpen,

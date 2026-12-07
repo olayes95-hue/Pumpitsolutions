@@ -5,8 +5,8 @@ const VALID_TONES = ['ok', 'warn', 'alarm', 'info']
 const VALID_BADGE_TONES = ['ok', 'warn', 'alarm', 'info', 'idle', 'accent']
 
 describe('ALERT_TONES', () => {
-  it('expose exactement les 15 types d’alerte connus', () => {
-    expect(Object.keys(ALERT_TONES)).toHaveLength(15)
+  it('expose exactement les 14 types d’alerte connus', () => {
+    expect(Object.keys(ALERT_TONES)).toHaveLength(14)
   })
 
   it('inclut les types compteur/cuve ajoutés (v35, v37)', () => {
@@ -25,8 +25,8 @@ describe('ALERT_TONES', () => {
   })
 
   it('contient les types critiques attendus', () => {
-    expect(ALERT_TONES.VERSEMENT_MANQUANT.label).toBe('Versement manquant')
-    expect(ALERT_TONES.VERSEMENT_MANQUANT.tone).toBe('alarm')
+    expect(ALERT_TONES.VERSEMENT_INCOMPLET.label).toBe('Versement incomplet ou manquant')
+    expect(ALERT_TONES.VERSEMENT_INCOMPLET.tone).toBe('alarm')
     expect(ALERT_TONES.STOCK_BAS.label).toBe('Stock bas carburant')
     expect(ALERT_TONES.ECART_STOCK.label).toContain('coulage')
   })

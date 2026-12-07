@@ -36,7 +36,7 @@ npm run test:run    # exécution unique headless (CI)
 npm run coverage    # rapport de couverture (nécessite @vitest/coverage-v8)
 ```
 
-### Fichiers en place (7, tous verts)
+### Fichiers en place (8, tous verts)
 
 | Fichier | Couvre | Points notables |
 |---|---|---|
@@ -46,7 +46,8 @@ npm run coverage    # rapport de couverture (nécessite @vitest/coverage-v8)
 | `tests/bankImport.test.js` | `parseCsv`, `detectColumns`, `parseMontant`, `parseDateFR`, `buildBankLines`, `categoriser` | Séparateur `;`/`,` auto-détecté, champs entre guillemets, montants FR (espace/point milliers), dates `JJ/MM/AAAA`. |
 | `tests/orderReception.test.js` | `N`, `prixAchat`, `ecartWarning` | Seuil plancher de 50 L sur l'écart réception, `force=true` ignore l'écart, prix par défaut si réglages absents. |
 | `tests/pumpStatus.test.js` | `pumpStatus` (`src/pages/Journal.jsx`) | Détection pompe "inactive" sur relevés identiques, ignore les jours sans saisie (relevé nul), fenêtre glissante des N dernières valeurs non nulles. |
-| `tests/tones.test.js` | `ALERT_TONES`, `STOCK_MOVEMENT_TONES`, `ORDER_STATUS_TONES` | Exhaustivité : les 15 types d'alerte connus, les 6 statuts de commande — un type ajouté en base sans son ton casse le test (garde-fou volontaire). |
+| `tests/tones.test.js` | `ALERT_TONES`, `STOCK_MOVEMENT_TONES`, `ORDER_STATUS_TONES` | Exhaustivité : les 14 types d'alerte connus, les 6 statuts de commande — un type ajouté en base sans son ton casse le test (garde-fou volontaire). Corrigé au Lot 1 (CI) : le test référençait encore 15 types et une clé `VERSEMENT_MANQUANT` renommée `VERSEMENT_INCOMPLET` depuis le commit 386834b — dérive non détectée faute de CI, exactement ce que le Lot 1 corrige structurellement. |
+| `tests/iconRegistry.test.js` | `REGISTRY` (`src/ds/pumpit/components/core/Icon.jsx`) | Ajouté au Lot 1. Compare chaque `<Icon name="...">` littéral trouvé dans `src/**/*.jsx` aux clés réellement exportées par `Icon.jsx` — détecte le mode de défaillance silencieux (`Icon()` renvoie `null` sans erreur) déjà responsable de deux régressions visuelles (icônes `history`, `calendar-clock`). |
 
 Règle appliquée : **on ne simule jamais** le comportement d'une base réelle (RLS,
 triggers, vues, fonctions SECURITY DEFINER) dans un test unitaire. Toute logique qui en
@@ -155,7 +156,7 @@ routes exigent en plus une **activité d'offre** (`has('finance')`, `has('previs
 
 ### 2.5 Alertes, historique, journal d'audit
 
-- Génération des 15 types d'alerte connus (`ALERT_TONES`) sur les scénarios qui les
+- Génération des 14 types d'alerte connus (`ALERT_TONES`) sur les scénarios qui les
   déclenchent : écart de caisse, versement manquant/incomplet, stock bas, écart cuve
   (anti-coulage), écart compteur, perte de livraison. Traitement (passage en "Traité")
   et persistance du traitement.
@@ -427,6 +428,33 @@ appelable par n'importe qui connaissant simplement l'URL publique du projet.
 
 ---
 
+### 3.8 Scripts versionnés (Lot 1 — début de l'automatisation prévue en §6, point 2)
+
+Les scripts suivants, ajoutés sous `supabase/tests/`, rejouent une partie de la checklist
+ci-dessus et des tests de non-régression des calculs financiers (voir aussi §2.6) sous
+forme de transactions SQL versionnées, selon la méthode du §4 — chacun se termine par un
+`rollback`, rien n'est jamais persisté. **Statut à la clôture du Lot 1** : écrits et relus,
+**pas encore exécutés sur staging** (indisponibilité temporaire de l'outillage d'exécution
+pendant la session qui les a produits) — à exécuter avant de les considérer comme un filet
+de sécurité fiable, et à corriger si un bloc `assert` échoue à la première exécution réelle
+(un script jamais exécuté peut contenir une erreur de syntaxe ou une hypothèse de fixture
+fausse, malgré une relecture attentive).
+
+| Fichier | Couvre |
+|---|---|
+| `supabase/tests/isolation_multitenant.sql` | §3.1 — une organisation de test B, vérifie qu'un gérant de l'organisation 1 ne voit ni ne peut écrire sur l'organisation/station/dépense de B (lecture ET écriture). |
+| `supabase/tests/roles_permissions.sql` | §3.1/§3.2/§2.9 — verrou du passé du gérant (date hors fenêtre de correction), portefeuille vide d'un commercial sans client apporté (`bo_supervision()`), absence des permissions `validate_orders`/`view_finance` sur le rôle `pompiste`. |
+| `supabase/tests/calculs_financiers.sql` | §2.6/§2.2 — commission carburant et écart de caisse (`v_ventes_mensuelles`, `v_recette_groupe_jour`) sur un jeu figé, avec et sans type de carburant au-delà d'Essence/Gasoil (non-régression migration_v183). |
+| `supabase/tests/edge_functions_autorisation.sh` | §3.4 — appelle réellement les Edge Functions de staging avec la seule clé `anon` (doit être rejeté, 401/403) ; la moitié "doit réussir" avec `service_role` est ignorée si `STAGING_SERVICE_ROLE_KEY` n'est pas fournie (jamais lue depuis un fichier du dépôt). |
+
+Non couvert par ces scripts, à ajouter dans un lot ultérieur : la fuite RLS historique sur
+`assistance_messages` (§3.1) n'a pas pu être rejouée dans ce lot — la vérification du
+schéma exact de `assistance_demandes`/`assistance_messages` nécessitait un accès base
+indisponible au moment de l'écriture, mieux vaut ne pas écrire un test sur une hypothèse de
+schéma non vérifiée. L'escalade de privilège historique sur `admin-create-agent` (§3.2)
+reste un test manuel documenté : elle dépend d'un agent authentifié réel avec la permission
+`agents`, pas rejouable avec la seule clé `anon`.
+
 ## 4. Méthode et environnements de test
 
 - **Jamais directement en production.** Toute vérification fonctionnelle ou de
@@ -452,9 +480,9 @@ appelable par n'importe qui connaissant simplement l'URL publique du projet.
 
 | Catégorie | Couverture |
 |---|---|
-| Unitaire (logique pure) | **Automatisée**, 7 fichiers, CI (`npm run test:run`). |
+| Unitaire (logique pure) | **Automatisée**, 8 fichiers, CI (`npm run test:run`), GitHub Actions ajouté au Lot 1 (`.github/workflows/ci.yml`). |
 | Fonctionnel | **Scénarios documentés (§2)**, exécution manuelle. Aucune automatisation E2E en place. |
-| Sécurité (RLS, élévation de privilèges, Edge Functions) | **Checklist documentée (§3)**, vérifiée au cas par cas lors de chaque changement touchant une zone sensible (méthode §4) ; aucun scan automatisé ni suite rejouable en continu. |
+| Sécurité (RLS, élévation de privilèges, Edge Functions) | **Checklist documentée (§3)**, vérifiée au cas par cas lors de chaque changement touchant une zone sensible (méthode §4). Début de version SQL rejouable au Lot 1 (§3.8, `supabase/tests/*.sql`) — écrite, **pas encore exécutée sur staging**, à valider avant la prochaine session. |
 | Intégration (RPC contre une vraie base) | Vérifiée ponctuellement avant chaque déploiement sensible (méthode §4), pas de suite versionnée rejouable. |
 
 ## 6. Pistes d'automatisation future (non engagées)
@@ -466,8 +494,9 @@ rentable au moins rentable compte tenu de ce qui existe déjà :
    (écarts caisse/compteur/cuve non encore extraits) pour l'ajouter à la couche
    unitaire déjà en place — coût faible, bénéfice immédiat.
 2. **Rejouer la checklist sécurité (§3) en scripts SQL versionnés** (le modèle de
-   transaction du §4 s'y prête directement) plutôt qu'à la main à chaque fois — c'est
-   la case la plus proche d'être automatisable sans nouvel outillage.
+   transaction du §4 s'y prête directement) plutôt qu'à la main à chaque fois — débuté
+   au Lot 1 (§3.8), 3 scripts SQL + 1 script d'appel réel aux Edge Functions ; à étendre
+   aux points non encore couverts (voir la liste en fin de §3.8) une fois ceux-ci validés.
 3. **E2E (Playwright)** sur les parcours les plus critiques du §2 (saisie du jour,
    validation de commande, rapprochement) contre une base Supabase locale ou staging
    seedée — le chantier le plus coûteux à mettre en place (infrastructure de seed,

@@ -1,0 +1,31 @@
+name: CI
+
+# Lot 1 (docs/PLAN_DETTE_TECHNIQUE.md) : filet de sécurité avant tout correctif de dette
+# technique. Volontairement AUCUN déploiement ici — Vercel déploie déjà main/staging
+# automatiquement (pumpit-app) ou manuellement (pumpit-vitrine), cette CI ne fait que
+# vérifier une Pull Request avant fusion.
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Non bloquant au démarrage (Lot 1) : la config ESLint ramène déjà les règles à "warn",
+      # mais on ne fait pas non plus dépendre la CI d'un code de sortie non nul éventuel —
+      # elle reste informative tant que le passif d'avertissements n'est pas résorbé.
+      - run: npm run lint
+        continue-on-error: true
+      - run: npm run test:run
+      - run: npm run build
