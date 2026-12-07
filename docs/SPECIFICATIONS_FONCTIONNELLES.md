@@ -355,7 +355,7 @@ Quelle que soit la section de saisie (Essence, Gasoil, ou tout type additionnel)
 
 ## 11. Sécurité et confidentialité (renvoi)
 
-Le modèle de sécurité (cloisonnement multi-tenant par Row Level Security, fonctions `SECURITY DEFINER` à vérification interne, gestion des secrets, authentification) est détaillé dans `SPECIFICATIONS_TECHNIQUES.md` (§7) et fait l'objet d'un plan de test dédié dans `PLAN_DE_TESTS.md`.
+Le modèle de sécurité (cloisonnement multi-tenant par Row Level Security, fonctions `SECURITY DEFINER` à vérification interne, gestion des secrets, authentification) est détaillé dans `SPECIFICATIONS_TECHNIQUES.md` (§4) et fait l'objet d'un plan de test dédié dans `PLAN_DE_TESTS.md`.
 
 ---
 

@@ -110,7 +110,7 @@ Un partenariat compagnie pétrolière abouti peut lui-même devenir l'argument p
 
 ## 11. Décisions qui appartiennent à l'utilisateur
 
-- ~~Prix des paliers~~ — tranché (§5) : 25 000 / 40 000 / 70 000 F, à confronter aux premières conversations réelles.
+- ~~Prix des paliers~~ — tranché (§5) : 25 000 / 50 000 / 85 000 F, à confronter aux premières conversations réelles.
 - Compagnie(s) pétrolière(s) à approcher en premier, et qui porte la relation.
 - Structure juridique de facturation (société existante ou nouvelle entité).
 - Financement : bootstrap sur revenus actuels, ou capital externe.
