@@ -34,6 +34,14 @@ insert into profiles (id, organisation_id, station_id, role, approved, plateform
 insert into expenses (report_date, station_id, categorie, montant, motif, justificatif, created_by)
   values (current_date, 999999, 'AUTRE', 12345, 'fixture isolation', true, '88888888-8888-8888-8888-888888888888');
 
+-- Une facture et une demande d'assistance de l'organisation B (migration_v185, Lot 2 :
+-- policy RESTRICTIVE tenant_isolation ajoutée sur ces deux tables + assistance_messages).
+insert into factures (numero, organisation_id, periode_debut, periode_fin, formule, designation, quantite, prix_unitaire, montant_ht, montant_ttc, statut)
+  values ('TEST-ISOL-B', 999999, current_date, current_date, 'essentiel', 'fixture isolation', 1, 1, 1, 1, 'emise')
+  on conflict (numero) do nothing;
+insert into assistance_demandes (organisation_id, created_by, sujet, statut)
+  values (999999, '88888888-8888-8888-8888-888888888888', 'fixture isolation', 'ouverte');
+
 alter table profiles enable trigger trg_prevent_approval_self_grant;
 alter table profiles enable trigger trg_prevent_org_change;
 alter table profiles enable trigger trg_prevent_role_change;
@@ -51,6 +59,10 @@ begin
     'FUITE : le gérant de l''organisation 1 voit la station 999999 (B)';
   assert (select count(*) from expenses where station_id = 999999) = 0,
     'FUITE : le gérant de l''organisation 1 voit une dépense de la station 999999 (B)';
+  assert (select count(*) from factures where organisation_id = 999999) = 0,
+    'FUITE : le gérant de l''organisation 1 voit une facture de l''organisation 999999 (B) — migration_v185';
+  assert (select count(*) from assistance_demandes where organisation_id = 999999) = 0,
+    'FUITE : le gérant de l''organisation 1 voit une demande d''assistance de l''organisation 999999 (B) — migration_v185';
 end $$;
 
 -- Écriture : une tentative d'insérer une dépense sur la station de l'organisation B doit
@@ -73,5 +85,19 @@ begin
 end $$;
 
 reset role;
+
+-- --- Non-régression (règle 4) : un agent super_admin voit toujours tout, malgré la ------
+-- --- nouvelle policy RESTRICTIVE de la migration_v185 -----------------------------------
+set local role authenticated;
+select set_config('request.jwt.claims', json_build_object('sub', '66666666-6666-6666-6666-666666666666', 'role', 'authenticated')::text, true);
+do $$
+begin
+  assert (select count(*) from factures where organisation_id = 999999) = 1,
+    'RÉGRESSION migration_v185 : le super_admin ne voit plus la facture de l''organisation 999999 (B)';
+  assert (select count(*) from assistance_demandes where organisation_id = 999999) = 1,
+    'RÉGRESSION migration_v185 : le super_admin ne voit plus la demande d''assistance de l''organisation 999999 (B)';
+end $$;
+reset role;
+
 rollback;
 select 'isolation_multitenant.sql : tous les blocs assert ont passé (aucune exception levée)' as resultat;

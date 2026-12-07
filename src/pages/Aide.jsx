@@ -61,7 +61,7 @@ export default function Aide() {
   const { isPompiste, isVendeuse, isAdmin, profile, can } = useAuth()
   const [jours, setJours] = useState(2)
   useEffect(() => {
-    supabase.from('settings').select('jours_correction_gerant').eq('id', 1).maybeSingle()
+    supabase.from('settings').select('jours_correction_gerant').maybeSingle()
       .then(({ data }) => { if (data?.jours_correction_gerant) setJours(data.jours_correction_gerant) })
   }, [])
   const joursTxt = jours === 1 ? "aujourd'hui" : `les ${jours} derniers jours`

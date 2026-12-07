@@ -36,7 +36,7 @@ npm run test:run    # exécution unique headless (CI)
 npm run coverage    # rapport de couverture (nécessite @vitest/coverage-v8)
 ```
 
-### Fichiers en place (8, tous verts)
+### Fichiers en place (9, tous verts)
 
 | Fichier | Couvre | Points notables |
 |---|---|---|
@@ -48,6 +48,7 @@ npm run coverage    # rapport de couverture (nécessite @vitest/coverage-v8)
 | `tests/pumpStatus.test.js` | `pumpStatus` (`src/pages/Journal.jsx`) | Détection pompe "inactive" sur relevés identiques, ignore les jours sans saisie (relevé nul), fenêtre glissante des N dernières valeurs non nulles. |
 | `tests/tones.test.js` | `ALERT_TONES`, `STOCK_MOVEMENT_TONES`, `ORDER_STATUS_TONES` | Exhaustivité : les 14 types d'alerte connus, les 6 statuts de commande — un type ajouté en base sans son ton casse le test (garde-fou volontaire). Corrigé au Lot 1 (CI) : le test référençait encore 15 types et une clé `VERSEMENT_MANQUANT` renommée `VERSEMENT_INCOMPLET` depuis le commit 386834b — dérive non détectée faute de CI, exactement ce que le Lot 1 corrige structurellement. |
 | `tests/iconRegistry.test.js` | `REGISTRY` (`src/ds/pumpit/components/core/Icon.jsx`) | Ajouté au Lot 1. Compare chaque `<Icon name="...">` littéral trouvé dans `src/**/*.jsx` aux clés réellement exportées par `Icon.jsx` — détecte le mode de défaillance silencieux (`Icon()` renvoie `null` sans erreur) déjà responsable de deux régressions visuelles (icônes `history`, `calendar-clock`). |
+| `tests/settingsNoIdFilter.test.js` | — | Ajouté au Lot 2. Empêche la réintroduction de `.eq('id', 1)` sur `settings` (la vraie clé primaire est `organisation_id` — voir §3.1) ; ne concerne pas `plateforme_reglages`/`vitrine_contenu`, vrais singletons `CHECK(id=1)`. |
 
 Règle appliquée : **on ne simule jamais** le comportement d'une base réelle (RLS,
 triggers, vues, fonctions SECURITY DEFINER) dans un test unitaire. Toute logique qui en
@@ -428,32 +429,34 @@ appelable par n'importe qui connaissant simplement l'URL publique du projet.
 
 ---
 
-### 3.8 Scripts versionnés (Lot 1 — début de l'automatisation prévue en §6, point 2)
+### 3.8 Scripts versionnés (Lot 1/2 — début de l'automatisation prévue en §6, point 2)
 
 Les scripts suivants, ajoutés sous `supabase/tests/`, rejouent une partie de la checklist
 ci-dessus et des tests de non-régression des calculs financiers (voir aussi §2.6) sous
 forme de transactions SQL versionnées, selon la méthode du §4 — chacun se termine par un
-`rollback`, rien n'est jamais persisté. **Statut à la clôture du Lot 1** : écrits et relus,
-**pas encore exécutés sur staging** (indisponibilité temporaire de l'outillage d'exécution
-pendant la session qui les a produits) — à exécuter avant de les considérer comme un filet
-de sécurité fiable, et à corriger si un bloc `assert` échoue à la première exécution réelle
-(un script jamais exécuté peut contenir une erreur de syntaxe ou une hypothèse de fixture
-fausse, malgré une relecture attentive).
+`rollback`, rien n'est jamais persisté. **Tous exécutés et vérifiés verts sur staging.**
 
 | Fichier | Couvre |
 |---|---|
-| `supabase/tests/isolation_multitenant.sql` | §3.1 — une organisation de test B, vérifie qu'un gérant de l'organisation 1 ne voit ni ne peut écrire sur l'organisation/station/dépense de B (lecture ET écriture). |
-| `supabase/tests/roles_permissions.sql` | §3.1/§3.2/§2.9 — verrou du passé du gérant (date hors fenêtre de correction), portefeuille vide d'un commercial sans client apporté (`bo_supervision()`), absence des permissions `validate_orders`/`view_finance` sur le rôle `pompiste`. |
-| `supabase/tests/calculs_financiers.sql` | §2.6/§2.2 — commission carburant et écart de caisse (`v_ventes_mensuelles`, `v_recette_groupe_jour`) sur un jeu figé, avec et sans type de carburant au-delà d'Essence/Gasoil (non-régression migration_v183). |
-| `supabase/tests/edge_functions_autorisation.sh` | §3.4 — appelle réellement les Edge Functions de staging avec la seule clé `anon` (doit être rejeté, 401/403) ; la moitié "doit réussir" avec `service_role` est ignorée si `STAGING_SERVICE_ROLE_KEY` n'est pas fournie (jamais lue depuis un fichier du dépôt). |
+| `supabase/tests/isolation_multitenant.sql` | §3.1 — une organisation de test B : vérifie qu'un gérant de l'organisation 1 ne voit ni ne peut écrire sur l'organisation/station/dépense/facture/demande d'assistance de B, ET qu'un super_admin voit toujours tout (non-régression de la migration_v185, Lot 2). A révélé et permis de corriger une faille active (migration_v184, voir ci-dessous). |
+| `supabase/tests/roles_permissions.sql` | §3.1/§3.2/§2.9 — verrou du passé du gérant (date hors fenêtre de correction), portefeuille vide d'un commercial sans client apporté (`bo_supervision()`), absence des permissions `validate_orders`/`view_finance` sur le rôle `pompiste` (rôle système global, pas par organisation — `roles`/`role_permissions` n'ont pas de colonne `organisation_id`, contrairement à une première hypothèse corrigée en exécutant ce test). |
+| `supabase/tests/calculs_financiers.sql` | §2.6/§2.2 — commission carburant et écart de caisse (`v_ventes_mensuelles`, `v_recette_groupe_jour`) sur un jeu figé daté `current_date` (jamais une date en dur, qui se périmerait hors de la fenêtre de correction du gérant), avec et sans type de carburant au-delà d'Essence/Gasoil (non-régression migration_v183). |
+| `supabase/tests/edge_functions_autorisation.sh` | §3.4 — appelle réellement les Edge Functions de staging avec la seule clé `anon` (doit être rejeté, 401/403, avec un corps de requête bien formé pour atteindre le contrôle d'autorisation plutôt que la validation d'entrée) ; la moitié "doit réussir" avec `service_role` est ignorée si `STAGING_SERVICE_ROLE_KEY` n'est pas fournie (jamais lue depuis un fichier du dépôt). |
 
-Non couvert par ces scripts, à ajouter dans un lot ultérieur : la fuite RLS historique sur
-`assistance_messages` (§3.1) n'a pas pu être rejouée dans ce lot — la vérification du
-schéma exact de `assistance_demandes`/`assistance_messages` nécessitait un accès base
-indisponible au moment de l'écriture, mieux vaut ne pas écrire un test sur une hypothèse de
-schéma non vérifiée. L'escalade de privilège historique sur `admin-create-agent` (§3.2)
-reste un test manuel documenté : elle dépend d'un agent authentifié réel avec la permission
-`agents`, pas rejouable avec la seule clé `anon`.
+**Faille critique trouvée en écrivant `isolation_multitenant.sql` (migration_v184)** :
+`agent_scope_visible()`, conçue pour un agent back-office, était utilisée directement dans
+la policy RLS `p_org_sel` d'`organisations` — sa branche « pas un commercial → voit tout »
+s'activait pour N'IMPORTE QUEL utilisateur côté client (`plateforme_role` NULL,
+`NULL IS DISTINCT FROM 'commercial'` vaut vrai en SQL). Un gérant pouvait lire la ligne
+`organisations` de n'importe quel autre client (nom, formule, abonnement, essai, pays,
+devise, code d'invitation d'équipe). Corrigée par une garde explicite ; confirmé sans
+impact sur les 4 fonctions `bo_*` qui appellent la même fonction (déjà protégées par leur
+propre `agent_can()` en amont) ni sur l'écriture d'`organisations`.
+
+Non couvert par ces scripts, à ajouter dans un lot ultérieur : l'escalade de privilège
+historique sur `admin-create-agent` (§3.2) reste un test manuel documenté — elle dépend
+d'un agent authentifié réel avec la permission `agents`, pas rejouable avec la seule clé
+`anon`.
 
 ## 4. Méthode et environnements de test
 

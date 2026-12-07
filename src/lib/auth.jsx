@@ -151,7 +151,7 @@ export function AuthProvider({ children }) {
   // Seuil de déconnexion auto, réglable par l'admin (Stations & équipe) — utile sur les
   // téléphones partagés en station, pour ne pas rester connecté indéfiniment.
   useEffect(() => {
-    supabase.from('settings').select('deconnexion_auto_heures').eq('id', 1).maybeSingle()
+    supabase.from('settings').select('deconnexion_auto_heures').maybeSingle()
       .then(({ data }) => { if (data?.deconnexion_auto_heures) setDeconnexionHeures(Number(data.deconnexion_auto_heures)) })
   }, [profile?.organisation_id])
 
