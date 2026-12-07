@@ -13,3 +13,6 @@ __pycache__/
 .secrets/
 
 supabase/.temp/
+
+# Rapports générés par le skill Archify (diagrammes) — jamais à committer.
+.archify/
