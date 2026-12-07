@@ -767,6 +767,22 @@ export default function Orders() {
                 options={[['en_cours', `En cours, tous mois — pas encore reçues (${nbAValider + nbALancer + nbAReceptionner})`], ['recue', `Reçues (${count('recue')}, mois sélectionné)`], ['tous', 'Tous statuts (mois sélectionné)'], ['proposee', `Proposées (${count('proposee')})`], ['validee', `Validées (${count('validee')})`], ['a_receptionner', `À réceptionner (${nbAReceptionner})`], ['lancee', `Lancées (${count('lancee')})`], ['partielle', `Partielles (${count('partielle')})`], ['annulee', `Refusées (${count('annulee')})`]].map(([k, l]) => ({ value: k, label: l }))} />
               {filtersActive && <Button size="sm" onClick={resetFilters}>Réinitialiser</Button>}
             </div>
+            {fStatut === 'en_cours' && (() => {
+              // Le filtre par défaut exclut volontairement les commandes déjà reçues (pour rester
+              // concentré sur ce qui reste à traiter) — mais ça peut donner l'impression trompeuse
+              // qu'une catégorie entière (gaz, lubrifiant...) n'a jamais eu de commande du tout.
+              // Bandeau explicite plutôt que de laisser deviner, signalé après un vrai cas où
+              // l'utilisateur a cru à une perte de données alors que les 32 commandes existaient,
+              // juste cachées par ce filtre.
+              const recuesCachees = orders.filter(o => o.statut === 'recue' && (fCat === 'tous' || (o.categorie || 'carburant') === fCat))
+              if (!recuesCachees.length) return null
+              return (
+                <AlertBanner tone="info" title="Commandes déjà reçues non affichées ici"
+                  action={<Button size="sm" onClick={() => setFStatut('recue')}>Afficher les reçues</Button>}>
+                  {recuesCachees.length} commande{recuesCachees.length > 1 ? 's' : ''} {fCat === 'tous' ? 'toutes catégories confondues' : 'de cette catégorie'} déjà reçue{recuesCachees.length > 1 ? 's' : ''} {recuesCachees.length > 1 ? 'ne sont pas affichées' : "n'est pas affichée"} ici — le filtre « En cours » les exclut volontairement.
+                </AlertBanner>
+              )
+            })()}
           </div>
           <DataTable columns={columns} rows={pageRows} onRowClick={o => setDetailId(o.id)} />
           <Pagination page={pageClamped} pageCount={pageCount} total={shown.length} pageSize={pageSize}
