@@ -201,7 +201,9 @@ export default function Finance() {
         const vS = (v.data || []).filter(r => r.station_id === id && inPeriodC(r.mois))
         const crS = (cr.data || []).filter(r => r.station_id === id && inPeriodC(r.mois))
         const csS = (cs.data || []).filter(r => r.station_id === id && inPeriodC(r.mois))
-        const expS = (exp.data || []).filter(r => r.station_id === id && inPeriodC((r.report_date || '').slice(0, 7)) && (r.categorie === 'SBEE' || r.categorie === 'CARBURANT'))
+        // Correctif : toutes les catégories de dépenses comptent (voir autoChargesFor plus bas) —
+        // ne filtrait auparavant que SBEE/CARBURANT, ici aussi.
+        const expS = (exp.data || []).filter(r => r.station_id === id && inPeriodC((r.report_date || '').slice(0, 7)))
         const peS = (pe.data || []).filter(r => r.station_id === id && inPeriodC(r.mois))
         const chS = (ch.data || []).filter(r => r.station_id === id && inPeriodC(r.mois))
         const crmS = (crm.data || []).filter(r => r.station_id === id && inPeriodC((r.report_date || '').slice(0, 7)))
@@ -251,20 +253,28 @@ export default function Finance() {
   const bonsDirection = bonRecon ? N(bonRecon.montant_direction) : null
   const bonsEcart = bonsDirection != null ? bonsDeclare - bonsDirection : null
 
-  // charges AUTO depuis les dépenses quotidiennes (SBEE, carburant) — factorisé pour être
-  // réutilisable sur n'importe quel prédicat de mois (période courante, précédente, un mois donné).
+  // charges AUTO depuis les dépenses quotidiennes — factorisé pour être réutilisable sur
+  // n'importe quel prédicat de mois (période courante, précédente, un mois donné).
   // Une dépense attribuée à un client à crédit (expenses.client_id, migration_v143) compte comme
   // n'importe quelle autre dépense CARBURANT tant qu'elle n'est pas remboursée — exactement comme
   // le prélèvement du propriétaire. Ce qui la distingue : rembClientsFor() ci-dessous vient
   // ANNULER cette charge, dans le mois où le remboursement est reçu (pas dans le mois de la
   // dépense d'origine) — c'est ça, "la créance n'est plus active, et ça se voit dans le Point
   // financier", plutôt que de l'exclure des charges en permanence comme avant.
+  //
+  // Correctif (signalé par l'utilisateur) : ne filtrait auparavant QUE SBEE et CARBURANT —
+  // SONEB, SUPERETTE et AUTRE (où tombe par exemple le loyer, faute de catégorie dédiée)
+  // étaient silencieusement absents du Point financier, quel que soit le moyen de paiement
+  // (bons ou espèces). Vérifié sur les vraies données : plus de 1,3 M F de dépenses réelles
+  // invisibles pour un seul client sur les derniers mois. Toutes les catégories comptent
+  // maintenant, sans liste figée — une catégorie ajoutée plus tard dans expense_categories
+  // sera comptée elle aussi, sans nouveau correctif de code.
   function autoChargesFor(predicate) {
     const m = {}
     for (const e of expenses) {
       const em = (e.report_date || '').slice(0, 7)
       if (!predicate(em)) continue
-      if (e.categorie === 'SBEE' || e.categorie === 'CARBURANT') m[e.categorie] = (m[e.categorie] || 0) + N(e.montant)
+      m[e.categorie] = (m[e.categorie] || 0) + N(e.montant)
     }
     return m
   }
@@ -366,7 +376,10 @@ export default function Finance() {
     ...(autresProduits > 0 ? [{ id: 'autresProduits1', label: 'Autres produits (saisis)', value: fcfa(autresProduits) }] : []),
     { id: 'h2', kind: 'head', label: 'Charges' },
     { id: 'sbee', label: 'SBEE (auto, depuis dépenses)', value: fcfa(autoCharges.SBEE) },
+    ...(autoCharges.SONEB > 0 ? [{ id: 'soneb', label: 'SONEB (auto, depuis dépenses)', value: fcfa(autoCharges.SONEB) }] : []),
     { id: 'carb', label: 'Carburant / déplacement (auto)', value: fcfa(autoCharges.CARBURANT) },
+    ...(autoCharges.SUPERETTE > 0 ? [{ id: 'depSuperette', label: 'Achats supérette (dépenses, auto)', value: fcfa(autoCharges.SUPERETTE) }] : []),
+    ...(autoCharges.AUTRE > 0 ? [{ id: 'depAutre', label: 'Autres dépenses (auto, depuis dépenses — loyer, etc.)', value: fcfa(autoCharges.AUTRE) }] : []),
     ...(rembClients > 0 ? [{ id: 'remb', label: 'Remboursements clients à crédit reçus (annule la charge)', value: `− ${fcfa(rembClients)}` }] : []),
     ...(perteMontant > 0 ? [{ id: 'perte', label: 'Pertes livraison (auto)', value: fcfa(perteMontant) }] : []),
     { id: 'chargesFixes', label: 'Charges fixes (saisies)', value: fcfa(totManuel) },
@@ -597,7 +610,10 @@ export default function Finance() {
       { poste: 'Autres produits', montant: Math.round(autresProduits) },
       { poste: '= PRODUITS', montant: Math.round(produits) },
       { poste: 'SBEE (auto)', montant: Math.round(N(autoCharges.SBEE)) },
+      { poste: 'SONEB (auto)', montant: Math.round(N(autoCharges.SONEB)) },
       { poste: 'Carburant / déplacement (auto)', montant: Math.round(N(autoCharges.CARBURANT)) },
+      { poste: 'Achats supérette (dépenses, auto)', montant: Math.round(N(autoCharges.SUPERETTE)) },
+      { poste: 'Autres dépenses (auto — loyer, etc.)', montant: Math.round(N(autoCharges.AUTRE)) },
       { poste: 'Pertes livraison (auto)', montant: Math.round(perteMontant) },
       { poste: 'Charges fixes', montant: Math.round(totManuel) },
       { poste: '= CHARGES', montant: Math.round(totCharges) },

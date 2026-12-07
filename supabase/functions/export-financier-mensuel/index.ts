@@ -90,7 +90,10 @@ async function calculerStation(stationId: number, organisationId: number, period
     : (v.data || []).reduce((s, r) => s + N(r.ventes_superette), 0) * N(settings.taux_superette) / 100
   const autresProduits = (ch.data || []).filter(c => c.categorie === REVENU_CAT).reduce((s, c) => s + N(c.montant), 0)
   const totManuel = (ch.data || []).filter(c => c.categorie !== REVENU_CAT && c.categorie !== CAT_IMPOT_RESULTAT).reduce((s, c) => s + N(c.montant), 0)
-  const totAuto = (exp.data || []).filter(e => e.categorie === "SBEE" || e.categorie === "CARBURANT").reduce((s, e) => s + N(e.montant), 0)
+  // Correctif : toutes les catégories de dépenses comptent — ne filtrait auparavant que
+  // SBEE/CARBURANT, laissant SONEB/SUPERETTE/AUTRE (ex. le loyer) invisibles de l'export
+  // envoyé aux directeurs, quel que soit le moyen de paiement (bons ou espèces).
+  const totAuto = (exp.data || []).reduce((s, e) => s + N(e.montant), 0)
   const perteMontant = (pe.data || []).reduce((s, r) => s + N(r.perte_montant), 0)
   const rembClients = (crm.data || []).reduce((s, r) => s + N(r.montant), 0)
   const produits = commCarb + commGazLub + commSuperette + autresProduits
@@ -140,7 +143,7 @@ function construireEmail(periode: string, lignes: LigneStation[]) {
       [l.nom, "Commission supérette", String(Math.round(l.commSuperette))],
       [l.nom, "Autres produits", String(Math.round(l.autresProduits))],
       [l.nom, "= PRODUITS", String(Math.round(l.produits))],
-      [l.nom, "SBEE + carburant (auto)", String(Math.round(l.totAuto))],
+      [l.nom, "Dépenses quotidiennes (auto, toutes catégories)", String(Math.round(l.totAuto))],
       [l.nom, "Pertes livraison (auto)", String(Math.round(l.perteMontant))],
       [l.nom, "Charges fixes", String(Math.round(l.totManuel))],
       [l.nom, "Remboursements clients (déduits)", String(-Math.round(l.rembClients))],
