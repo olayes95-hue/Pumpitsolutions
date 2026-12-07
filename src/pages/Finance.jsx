@@ -845,6 +845,17 @@ export default function Finance() {
         </AlertBanner>
       )}
 
+      {/* Le loyer peut être saisi au jour le jour (dépenses, catégorie LOYER) OU en Charges
+          fixes (saisie manuelle mensuelle) — deux chemins distincts pour la même réalité.
+          Si les deux existent le même mois, c'est très probablement un double comptage plutôt
+          que deux loyers réels — signalé par l'utilisateur, pas bloqué, juste un avertissement
+          pour vérifier lequel des deux est le bon avant de clôturer le mois. */}
+      {mois && N(autoCharges.LOYER) > 0 && chP.filter(c => c.categorie === 'LOYER').reduce((s, c) => s + N(c.montant), 0) > 0 && (
+        <AlertBanner tone="warn" title="Loyer saisi deux fois ce mois-ci ?">
+          Dépenses du jour (catégorie LOYER) : {fcfa(N(autoCharges.LOYER))} — Charges fixes (LOYER) : {fcfa(chP.filter(c => c.categorie === 'LOYER').reduce((s, c) => s + N(c.montant), 0))}. Les deux comptent dans le résultat ci-dessous — vérifiez avec le gérant lequel des deux est le bon avant de clôturer le mois.
+        </AlertBanner>
+      )}
+
       {vueConsolidee && (
         <Panel title="Point financier consolidé — toutes les stations" status="accent">
           {consolideRows.length ? (() => {
