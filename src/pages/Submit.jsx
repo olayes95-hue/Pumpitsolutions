@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { supabase, BORDEREAUX_BUCKET } from '../lib/supabase'
 import { useOffre } from '../lib/offre.jsx'
@@ -160,6 +160,12 @@ export default function Submit() {
   const [prodSearch, setProdSearch] = useState('')
   const [showNew, setShowNew] = useState(false)
   const [newProd, setNewProd] = useState({ nom: '', prix_achat: '', prix_vente: '' })
+  // Dépenses supérette du chef de poste à détailler (vendeuse) : [{report_date, montantTotal, montantDetaille}]
+  const [depensesADetailler, setDepensesADetailler] = useState([])
+  const [depDate, setDepDate] = useState(null)        // date en cours de détail (null = aucune ouverte)
+  const [depLignes, setDepLignes] = useState([])       // lignes en édition pour depDate : [{product_id, nom, quantite, prix_unitaire, montant}]
+  const [depSearch, setDepSearch] = useState('')
+  const [depBusy, setDepBusy] = useState(false)
   const [prevMorning, setPrevMorning] = useState(null) // index compteur matin du dernier jour saisi
   const [meterWarn, setMeterWarn] = useState('')       // avertissement index incohérent
   const [forceMeter, setForceMeter] = useState(false)  // forcer malgré l'avertissement
@@ -247,6 +253,66 @@ export default function Submit() {
         setEntries(e)
       })
   }, [isVendeuse, stationId, date])
+
+  // Dépenses SUPERETTE saisies par le chef de poste (montant global, sans détail) que la
+  // vendeuse n'a pas encore ventilées par article — comparaison des deux côtés par
+  // (station_id, report_date), pas par expenses.id (voir migration_v188 : cette table-là est
+  // intégralement recréée à chaque sauvegarde du gérant, son id n'est pas stable).
+  const chargerDepensesADetailler = useCallback(() => {
+    if (!isVendeuse || !stationId) return
+    const depuis = daysAgoIso(180)
+    Promise.all([
+      supabase.from('expenses').select('report_date, montant').eq('station_id', stationId).eq('categorie', 'SUPERETTE').gte('report_date', depuis),
+      supabase.from('superette_depense_lignes').select('report_date, montant').eq('station_id', stationId).gte('report_date', depuis),
+    ]).then(([ex, lg]) => {
+      const totaux = {}, detailles = {}
+      for (const r of (ex.data || [])) totaux[r.report_date] = (totaux[r.report_date] || 0) + N(r.montant)
+      for (const r of (lg.data || [])) detailles[r.report_date] = (detailles[r.report_date] || 0) + N(r.montant)
+      const pendentes = Object.keys(totaux)
+        .map(d => ({ report_date: d, montantTotal: totaux[d], montantDetaille: detailles[d] || 0 }))
+        .filter(p => p.montantTotal - p.montantDetaille > 1)
+        .sort((a, b) => b.report_date.localeCompare(a.report_date))
+      setDepensesADetailler(pendentes)
+    })
+  }, [isVendeuse, stationId])
+  useEffect(() => { chargerDepensesADetailler() }, [chargerDepensesADetailler])
+
+  function ouvrirDetailDepense(reportDate) {
+    setDepDate(reportDate); setDepSearch(''); setErr('')
+    supabase.from('superette_depense_lignes').select('*').eq('station_id', stationId).eq('report_date', reportDate).order('id')
+      .then(({ data }) => setDepLignes((data || []).map(r => ({ product_id: r.product_id, nom: r.nom, quantite: r.quantite, prix_unitaire: r.prix_unitaire, montant: r.montant }))))
+  }
+  function ajouterLigneDepense(p) {
+    if (depLignes.some(l => l.product_id === p.id)) return
+    setDepLignes(ls => [...ls, { product_id: p.id, nom: p.nom, quantite: 1, prix_unitaire: N(p.prix_achat), montant: N(p.prix_achat) }])
+    setDepSearch('')
+  }
+  function ajouterLigneDivers() {
+    setDepLignes(ls => [...ls, { product_id: null, nom: 'Divers', quantite: 1, prix_unitaire: 0, montant: 0 }])
+  }
+  function majLigneDepense(i, champ, val) {
+    setDepLignes(ls => ls.map((l, idx) => {
+      if (idx !== i) return l
+      const next = { ...l, [champ]: champ === 'nom' ? val : N(val) }
+      if (champ === 'quantite' || champ === 'prix_unitaire') next.montant = N(next.quantite) * N(next.prix_unitaire)
+      return next
+    }))
+  }
+  function supprimerLigneDepense(i) { setDepLignes(ls => ls.filter((_, idx) => idx !== i)) }
+
+  async function enregistrerDetailDepense() {
+    setDepBusy(true); setErr('')
+    try {
+      const { error } = await supabase.rpc('detailler_depense_superette', {
+        p_station_id: stationId, p_report_date: depDate,
+        p_lignes: depLignes.filter(l => N(l.montant) !== 0 || N(l.quantite) !== 0),
+      })
+      if (error) throw error
+      setMsg('Détail enregistré'); setDepDate(null); setDepLignes([])
+      chargerDepensesADetailler()
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    } catch (e) { setErr(e.message || String(e)) } finally { setDepBusy(false) }
+  }
 
   async function load(d) {
     setMsg(''); setErr(''); setErrTarget('top')
@@ -986,6 +1052,68 @@ export default function Submit() {
             )}
         </div>
       </Panel>
+
+      {depensesADetailler.length > 0 && (
+        <Panel title="Dépenses supérette à détailler" meta={`${depensesADetailler.length} en attente`}>
+          <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
+            Le chef de poste a déclaré ces montants d'achats supérette sans dire quels articles. Détaillez-les ici — ça compte aussi comme « reçu » en stock, donc <b>n'utilisez plus le champ « reçu » habituel ci-dessus pour les mêmes achats</b>, pour éviter de les compter deux fois.
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+            {depensesADetailler.map(d => {
+              const ouvert = depDate === d.report_date
+              const reste = d.montantTotal - d.montantDetaille
+              return (
+                <div key={d.report_date} style={{ border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)', overflow: 'hidden' }}>
+                  <div onClick={() => ouvert ? setDepDate(null) : ouvrirDetailDepense(d.report_date)} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--sp-3)', background: ouvert ? 'var(--surface-raised)' : 'transparent' }}>
+                    <span style={{ font: '600 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{frDate(d.report_date)}</span>
+                    <span style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)' }}>
+                      {fcfa(d.montantTotal)} {d.montantDetaille > 0 && <>· déjà détaillé {fcfa(d.montantDetaille)}</>} · reste {fcfa(reste)}
+                    </span>
+                  </div>
+                  {ouvert && (
+                    <div style={{ padding: 'var(--sp-4)', borderTop: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+                      <Input size="sm" value={depSearch} onChange={e => setDepSearch(e.target.value)} placeholder="Rechercher un article à ajouter…" />
+                      {depSearch && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', maxHeight: 180, overflowY: 'auto' }}>
+                          {prods.filter(p => p.nom.toLowerCase().includes(depSearch.toLowerCase()) && !depLignes.some(l => l.product_id === p.id)).slice(0, 20).map(p => (
+                            <div key={p.id} onClick={() => ajouterLigneDepense(p)} style={{ cursor: 'pointer', padding: 'var(--sp-2) var(--sp-3)', borderRadius: 'var(--radius-1)', font: '400 14px/1.3 var(--font-ui)' }}>
+                              {p.nom} {p.prix_achat != null && <span style={{ color: 'var(--text-muted)' }}>· {fcfa(p.prix_achat)}</span>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {depLignes.length > 0 && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                          <div style={{ display: 'flex', gap: 'var(--sp-2)', padding: '0 var(--sp-2)', font: '600 11px/1.2 var(--font-ui)', color: 'var(--text-muted)' }}>
+                            <span style={{ flex: 1 }}>Article</span><span style={{ width: 56, textAlign: 'center' }}>Qté</span><span style={{ width: 80, textAlign: 'center' }}>Prix</span><span style={{ width: 80, textAlign: 'right' }}>Montant</span><span style={{ width: 24 }} />
+                          </div>
+                          {depLignes.map((l, i) => (
+                            <div key={i} style={{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
+                              {l.product_id ? <span style={{ flex: 1, font: '400 14px/1.3 var(--font-ui)' }}>{l.nom}</span>
+                                : <Input size="sm" value={l.nom} onChange={e => majLigneDepense(i, 'nom', e.target.value)} style={{ flex: 1 }} />}
+                              <Input size="sm" type="text" inputMode="decimal" numeric value={l.quantite} onChange={e => majLigneDepense(i, 'quantite', e.target.value)} style={{ width: 56 }} />
+                              <Input size="sm" type="text" inputMode="decimal" numeric value={l.prix_unitaire} onChange={e => majLigneDepense(i, 'prix_unitaire', e.target.value)} style={{ width: 80 }} />
+                              <span style={{ width: 80, textAlign: 'right', font: '500 13px/1.3 var(--font-ui)' }}>{fcfa(l.montant)}</span>
+                              <span onClick={() => supprimerLigneDepense(i)} style={{ width: 24, cursor: 'pointer', color: 'var(--text-muted)', textAlign: 'center' }}><Icon name="x" size={16} /></span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <Button size="sm" onClick={ajouterLigneDivers}>+ Divers (sans catalogue)</Button>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 'var(--sp-2)', borderTop: '1px solid var(--border-hairline)' }}>
+                        <span style={{ font: '600 13px/1.3 var(--font-ui)', color: Math.abs(depLignes.reduce((s, l) => s + N(l.montant), 0) - d.montantTotal) <= 1 ? 'var(--state-ok-text)' : 'var(--text-muted)' }}>
+                          Détaillé : {fcfa(depLignes.reduce((s, l) => s + N(l.montant), 0))} / {fcfa(d.montantTotal)}
+                        </span>
+                        <Button tone="primary" size="sm" onClick={enregistrerDetailDepense} disabled={depBusy || !depLignes.length}>{depBusy ? 'Enregistrement…' : 'Enregistrer le détail'}</Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        </Panel>
+      )}
 
       <div style={{ position: 'sticky', bottom: 0, background: 'var(--surface-panel)', border: 'var(--border-panel)', borderRadius: 'var(--radius-1)', padding: 'var(--gutter-panel)', boxShadow: '0 -4px 16px rgba(0,0,0,.12)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
         <MetricTile label="Recette supérette" value={fcfa(salesTotal)} />
