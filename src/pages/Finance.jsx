@@ -306,7 +306,8 @@ export default function Finance() {
   // migration_v162 — quantité livrée × prix d'achat, même source que les pertes livraison) —
   // PAS déduit de la marge réelle (vente − commission) comme avant : demande explicite de
   // l'utilisateur, un résidu théorique n'est pas un achat. Gaz/lubrifiant/supérette : achat =
-  // livraisons réceptionnées sur la période (deliveries.montant, déjà saisi) — même logique.
+  // deliveries.montant (saisie manuelle ponctuelle) + commandes marquées reçues (voir
+  // recuesP ci-dessous — correctif, l'ancienne version ne comptait que la saisie manuelle).
   const venteCarburant = sum('ca_carburant')
   const achatCarburant = pertesP.reduce((s, p) => s + N(p.achat_carburant), 0)
   const commandesP = commandesTousPoles.filter(o => inPeriod((o.report_date || '').slice(0, 7)))
@@ -324,9 +325,19 @@ export default function Finance() {
   const achatCarburantNonRecu = Math.max(achatCarburantCommande - achatCarburant, 0)
   const achatCarburantRetenu = achatCarburantInclutNonRecu ? achatCarburantCommande : achatCarburant
   const deliveriesP = deliveries.filter(d => inPeriod((d.report_date || '').slice(0, 7)))
-  const achatGaz = deliveriesP.filter(d => d.type === 'gaz').reduce((s, d) => s + N(d.montant), 0)
-  const achatLubrifiant = deliveriesP.filter(d => d.type === 'lubrifiant').reduce((s, d) => s + N(d.montant), 0)
-  const achatSuperette = deliveriesP.filter(d => d.type === 'superette').reduce((s, d) => s + N(d.montant), 0)
+  // Achat réceptionné gaz/lubrifiant/supérette = saisie manuelle ponctuelle (deliveries,
+  // "Achats hors carburant" de Submit.jsx) + commandes réellement passées par Commandes et
+  // marquées reçues (commandesP, statut 'recue' — même source que achat*Commande ci-dessus,
+  // simplement restreinte aux commandes déjà honorées). Avant ce correctif, seule la saisie
+  // manuelle était comptée : ces pôles passent presque toujours par Commandes maintenant,
+  // jamais par la saisie manuelle, donc ces 3 lignes affichaient 0 F malgré de vrais achats
+  // réceptionnés (bug signalé par l'utilisateur, vérifié sur les données réelles de
+  // production avant correction — ex. 735 200 F de gaz réceptionné en novembre 2026, station
+  // Beaurivage, jamais remonté ici).
+  const recuesP = (categorie) => commandesP.filter(o => o.categorie === categorie && o.statut === 'recue').reduce((s, o) => s + N(o.montant_paiement), 0)
+  const achatGaz = deliveriesP.filter(d => d.type === 'gaz').reduce((s, d) => s + N(d.montant), 0) + recuesP('gaz')
+  const achatLubrifiant = deliveriesP.filter(d => d.type === 'lubrifiant').reduce((s, d) => s + N(d.montant), 0) + recuesP('lubrifiant')
+  const achatSuperette = deliveriesP.filter(d => d.type === 'superette').reduce((s, d) => s + N(d.montant), 0) + recuesP('superette')
   const achatAutre = deliveriesP.filter(d => d.type === 'autre').reduce((s, d) => s + N(d.montant), 0)
   const achatGazNonRecu = Math.max(achatGazCommande - achatGaz, 0)
   const achatLubrifiantNonRecu = Math.max(achatLubrifiantCommande - achatLubrifiant, 0)
