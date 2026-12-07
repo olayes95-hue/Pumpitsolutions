@@ -764,7 +764,7 @@ export default function Orders() {
               <Select size="sm" value={fCat} onChange={e => setFCat(e.target.value)}
                 options={[{ value: 'tous', label: 'Toutes catégories' }, ...cats.map(([k, l]) => ({ value: k, label: l }))]} />
               <Select size="sm" value={fStatut} onChange={e => setFStatut(e.target.value)}
-                options={[['en_cours', `En cours, tous mois (${nbAValider + nbALancer + nbAReceptionner})`], ['tous', 'Tous statuts (mois sélectionné)'], ['proposee', `Proposées (${count('proposee')})`], ['validee', `Validées (${count('validee')})`], ['a_receptionner', `À réceptionner (${nbAReceptionner})`], ['lancee', `Lancées (${count('lancee')})`], ['partielle', `Partielles (${count('partielle')})`], ['recue', `Reçues (${count('recue')})`], ['annulee', `Refusées (${count('annulee')})`]].map(([k, l]) => ({ value: k, label: l }))} />
+                options={[['en_cours', `En cours, tous mois — pas encore reçues (${nbAValider + nbALancer + nbAReceptionner})`], ['recue', `Reçues (${count('recue')}, mois sélectionné)`], ['tous', 'Tous statuts (mois sélectionné)'], ['proposee', `Proposées (${count('proposee')})`], ['validee', `Validées (${count('validee')})`], ['a_receptionner', `À réceptionner (${nbAReceptionner})`], ['lancee', `Lancées (${count('lancee')})`], ['partielle', `Partielles (${count('partielle')})`], ['annulee', `Refusées (${count('annulee')})`]].map(([k, l]) => ({ value: k, label: l }))} />
               {filtersActive && <Button size="sm" onClick={resetFilters}>Réinitialiser</Button>}
             </div>
           </div>

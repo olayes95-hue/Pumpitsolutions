@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Button } from '../core/Button.jsx'
 import { Checkbox } from './Checkbox.jsx'
 
@@ -13,6 +13,21 @@ const MOIS = [['01', 'Janv'], ['02', 'Févr'], ['03', 'Mars'], ['04', 'Avril'], 
 // défaut (chez l'appelant), année et mois en cours — voir chaque page.
 export function PeriodPicker({ years, months, setYears, setMonths, availableYears, showMonths = true, multiple = true }) {
   const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState(null)
+  const anchorRef = useRef(null)
+  // `position: fixed` + coordonnées calculées à l'ouverture, plutôt que `absolute` ancré au
+  // bouton : un `Panel flush` (très utilisé autour de ce sélecteur) a `overflow: hidden` sur
+  // son conteneur — quand le contenu sous le bouton est court (ex. un tableau vide), ce menu
+  // en `absolute` était rogné par ce conteneur avant même d'atteindre Novembre/Décembre, les
+  // rendant invisibles/non cliquables (régression réelle signalée). `fixed` échappe à ce
+  // rognage, qui ne s'applique qu'aux descendants en flux normal ou en `absolute`.
+  const toggleOpen = () => {
+    if (!open && anchorRef.current) {
+      const r = anchorRef.current.getBoundingClientRect()
+      setPos({ top: r.bottom + 4, left: r.left })
+    }
+    setOpen(v => !v)
+  }
   // En mode simple, l'année reste toujours exactement une (jamais vidée par un clic) ; le mois
   // peut être vidé en recliquant sur le mois déjà choisi (= toute l'année).
   const toggleYear = (v) => multiple
@@ -33,10 +48,10 @@ export function PeriodPicker({ years, months, setYears, setMonths, availableYear
   }
 
   return (
-    <div style={{ position: 'relative' }}>
-      <Button size="sm" icon="calendar-days" tone={(years.length || months.length) ? 'dark' : 'neutral'} onClick={() => setOpen(v => !v)}>{label()}</Button>
-      {open && (
-        <div style={{ position: 'absolute', top: '100%', left: 0, zIndex: 20, marginTop: 4, padding: 'var(--sp-4)', background: 'var(--surface-panel)', border: 'var(--border-panel)', borderRadius: 'var(--radius-1)', boxShadow: '0 4px 16px rgba(0,0,0,.16)', display: 'flex', gap: 'var(--sp-6)' }}>
+    <div style={{ position: 'relative' }} ref={anchorRef}>
+      <Button size="sm" icon="calendar-days" tone={(years.length || months.length) ? 'dark' : 'neutral'} onClick={toggleOpen}>{label()}</Button>
+      {open && pos && (
+        <div style={{ position: 'fixed', top: pos.top, left: pos.left, zIndex: 1000, padding: 'var(--sp-4)', background: 'var(--surface-panel)', border: 'var(--border-panel)', borderRadius: 'var(--radius-1)', boxShadow: '0 4px 16px rgba(0,0,0,.16)', display: 'flex', gap: 'var(--sp-6)' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 90, maxHeight: 280, overflowY: 'auto' }}>
             <span style={{ font: '600 12px/1.2 var(--font-ui)', color: 'var(--text-muted)' }}>Année(s)</span>
             {availableYears.map(y => <Checkbox key={y} label={y} checked={years.includes(y)} onChange={() => toggleYear(y)} />)}
