@@ -17,6 +17,7 @@ const Agents = lazy(() => import('./Agents.jsx'))
 const Notifications = lazy(() => import('./Notifications.jsx'))
 const Activite = lazy(() => import('./Activite.jsx'))
 const Aide = lazy(() => import('./Aide.jsx'))
+const Pays = lazy(() => import('./Pays.jsx'))
 
 // Back-office PumpIT : l'espace de l'exploitant de la plateforme, séparé de l'application
 // des clients. Ici on ne voit pas « un client » mais tous : supervision, abonnements,
@@ -37,6 +38,7 @@ const NAV = [
   { to: '/admin/activite', perm: 'agents', icon: 'history', label: 'Journal d\'activité', court: 'Activité', el: <Activite /> },
   { to: '/admin/notifications', perm: 'notifications', icon: 'bell', label: 'Notifications', court: 'Notifs', el: <Notifications /> },
   { to: '/admin/reglages', perm: 'reglages', icon: 'settings', label: 'Réglages', court: 'Réglages', el: <Reglages /> },
+  { to: '/admin/pays', perm: 'pays', icon: 'map-pin', label: 'Pays', court: 'Pays', el: <Pays /> },
   // perm: 'supervision' ici uniquement parce que les 5 rôles backoffice l'ont TOUS — pas une
   // vraie restriction : ce guide n'affiche que les rubriques déjà accordées à l'agent (voir
   // Aide.jsx), donc il doit rester visible à tout le monde.
