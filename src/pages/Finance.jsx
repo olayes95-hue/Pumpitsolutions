@@ -64,6 +64,7 @@ export default function Finance() {
   const [ventes, setVentes] = useState([])
   const [commissionReelle, setCommissionReelle] = useState([])   // v_commission_reelle_mensuelle — quantité vendue × (prix vente − prix achat), gaz + lubrifiant
   const [commissionSuperette, setCommissionSuperette] = useState([])   // v_commission_superette_mensuelle — idem, supérette (si settings.superette_commission_reelle)
+  const [loyerMensuel, setLoyerMensuel] = useState([])   // v_loyer_mensuel — loyer auto (partie fixe + variable), vide si la station n'est pas sous ce contrat
   const [charges, setCharges] = useState([])
   const [deliveries, setDeliveries] = useState([])   // achats hors carburant (gaz/lubrifiant/supérette/autre), pour le détail Achats/Ventes
   const [expenses, setExpenses] = useState([])
@@ -109,7 +110,7 @@ export default function Finance() {
 
   async function load() {
     if (!stationId) return
-    const [v, c, e, st, p, sv, ls, pr, fv, ou, br, co, rt, cb, sb, mb, cr, cs, sc, crm, dl, fc, gpr] = await Promise.all([
+    const [v, c, e, st, p, sv, ls, pr, fv, ou, br, co, rt, cb, sb, mb, cr, cs, sc, crm, dl, fc, gpr, loy] = await Promise.all([
       supabase.from('v_ventes_mensuelles').select('*').eq('station_id', stationId).order('mois'),
       supabase.from('charges').select('*').eq('station_id', stationId),
       supabase.from('expenses').select('id,report_date,categorie,montant,motif,photo_path,justificatif,created_by').eq('station_id', stationId),
@@ -138,8 +139,10 @@ export default function Finance() {
       // compris consigne gaz, prix au détail/gros supérette) — pas besoin de le recalculer.
       supabase.from('fuel_orders').select('report_date,date_lancement,quantite_commandee,prix_achat,montant_paiement,categorie,statut').eq('station_id', stationId).in('statut', ['lancee', 'partielle', 'recue']),
       supabase.from('gaz_promo_receptions').select('statut,montant_retour_fournisseur,date_echeance').eq('station_id', stationId),
+      supabase.from('v_loyer_mensuel').select('*').eq('station_id', stationId),
     ])
     setVentes(v.data || []); setCharges(c.data || []); setExpenses(e.data || []); setCommissionReelle(cr.data || []); setCommissionSuperette(cs.data || [])
+    setLoyerMensuel(loy.data || [])
     if (st.data) setSettings(st.data)
     setPertes(p.data || []); setStockVal(sv.data || [])
     setBonsRestant(N(ls.data?.bons_restant))
@@ -316,7 +319,12 @@ export default function Finance() {
   const perteNaLitres = pertesP.reduce((s, p) => s + N(p.perte_na_litres), 0)
   const perteMontant = pertesP.reduce((s, p) => s + N(p.perte_montant), 0)
 
-  const totCharges = totAuto + totManuel + perteMontant - rembClients
+  // Loyer paramétrable (partie fixe + variable au volume/aux bons), calculé automatiquement
+  // (v_loyer_mensuel) — ne retourne de lignes que pour les stations sous ce contrat
+  // (migration_v194). Vide pour toute station non configurée : aucun changement pour elles.
+  const loyerP = loyerMensuel.filter(r => inPeriod(r.mois))
+  const loyerAuto = loyerP.reduce((s, r) => s + N(r.loyer_total), 0)
+  const totCharges = totAuto + totManuel + perteMontant - rembClients + loyerAuto
   const produits = commCarb + commGazLub + commSuperette + autresProduits
   const resultat = produits - totCharges
 
@@ -409,6 +417,7 @@ export default function Finance() {
     ...(autoCharges.AUTRE > 0 ? [{ id: 'depAutre', label: 'Autres dépenses (auto, depuis dépenses — loyer, etc.)', value: fcfa(autoCharges.AUTRE) }] : []),
     ...(rembClients > 0 ? [{ id: 'remb', label: 'Remboursements clients à crédit reçus (annule la charge)', value: `− ${fcfa(rembClients)}` }] : []),
     ...(perteMontant > 0 ? [{ id: 'perte', label: 'Pertes livraison (auto)', value: fcfa(perteMontant) }] : []),
+    ...(loyerAuto > 0 ? [{ id: 'loyerAuto', label: `Loyer (auto — fixe ${fcfa(loyerP.reduce((s, r) => s + N(r.loyer_fixe), 0))} + variable ${fcfa(loyerP.reduce((s, r) => s + N(r.loyer_variable_volume) + N(r.loyer_variable_bons), 0))})`, value: fcfa(loyerAuto) }] : []),
     { id: 'chargesFixes', label: 'Charges fixes (saisies)', value: fcfa(totManuel) },
     ...(impotsTaxes > 0 ? [{ id: 'impotsTaxes', label: 'dont impôts et taxes', value: fcfa(impotsTaxes) }] : []),
     { id: 'resultat', kind: 'total', label: 'RÉSULTAT', value: fcfa(resultat), color: resultat < 0 ? 'var(--state-alarm)' : 'var(--state-ok)' },
@@ -878,16 +887,27 @@ export default function Finance() {
         </AlertBanner>
       )}
 
-      {/* Le loyer peut être saisi au jour le jour (dépenses, catégorie LOYER) OU en Charges
-          fixes (saisie manuelle mensuelle) — deux chemins distincts pour la même réalité.
-          Si les deux existent le même mois, c'est très probablement un double comptage plutôt
-          que deux loyers réels — signalé par l'utilisateur, pas bloqué, juste un avertissement
-          pour vérifier lequel des deux est le bon avant de clôturer le mois. */}
-      {mois && N(autoCharges.LOYER) > 0 && chP.filter(c => c.categorie === 'LOYER').reduce((s, c) => s + N(c.montant), 0) > 0 && (
-        <AlertBanner tone="warn" title="Loyer saisi deux fois ce mois-ci ?">
-          Dépenses du jour (catégorie LOYER) : {fcfa(N(autoCharges.LOYER))} — Charges fixes (LOYER) : {fcfa(chP.filter(c => c.categorie === 'LOYER').reduce((s, c) => s + N(c.montant), 0))}. Les deux comptent dans le résultat ci-dessous — vérifiez avec le gérant lequel des deux est le bon avant de clôturer le mois.
-        </AlertBanner>
-      )}
+      {/* Le loyer peut exister par 3 chemins distincts pour la même réalité : dépense du jour
+          (catégorie LOYER), charge fixe mensuelle (saisie manuelle), ou calcul automatique
+          (station sous contrat, migration_v194). Si au moins 2 des 3 existent le même mois,
+          c'est très probablement un double comptage plutôt que deux/trois loyers réels —
+          signalé par l'utilisateur, pas bloqué, juste un avertissement pour vérifier lequel
+          des montants est le bon avant de clôturer le mois. */}
+      {mois && (() => {
+        const loyerDepense = N(autoCharges.LOYER)
+        const loyerFixeManuel = chP.filter(c => c.categorie === 'LOYER').reduce((s, c) => s + N(c.montant), 0)
+        const sources = [
+          loyerDepense > 0 && `dépenses du jour : ${fcfa(loyerDepense)}`,
+          loyerFixeManuel > 0 && `charges fixes (saisie manuelle) : ${fcfa(loyerFixeManuel)}`,
+          loyerAuto > 0 && `calcul automatique (station sous contrat) : ${fcfa(loyerAuto)}`,
+        ].filter(Boolean)
+        if (sources.length < 2) return null
+        return (
+          <AlertBanner tone="warn" title="Loyer saisi par plusieurs chemins ce mois-ci ?">
+            {sources.join(' — ')}. Tous comptent dans le résultat ci-dessous — vérifiez avec le gérant lequel des montants est le bon avant de clôturer le mois.
+          </AlertBanner>
+        )
+      })()}
 
       {vueConsolidee && (
         <Panel title="Point financier consolidé — toutes les stations" status="accent">
