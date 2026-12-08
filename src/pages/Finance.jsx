@@ -29,7 +29,7 @@ const TABS = [
   { value: 'apercu', label: 'Vue d’ensemble' },
   { value: 'controles', label: 'Contrôles' },
   { value: 'tresorerie', label: 'Trésorerie' },
-  { value: 'charges', label: 'Charges fixes' },
+  { value: 'charges', label: 'Charges' },
 ]
 
 const N = (v) => (v ? Number(v) : 0)
@@ -111,7 +111,7 @@ export default function Finance() {
     const [v, c, e, st, p, sv, ls, pr, fv, ou, br, co, rt, cb, sb, mb, cr, cs, sc, crm, dl, fc, gpr] = await Promise.all([
       supabase.from('v_ventes_mensuelles').select('*').eq('station_id', stationId).order('mois'),
       supabase.from('charges').select('*').eq('station_id', stationId),
-      supabase.from('expenses').select('report_date,categorie,montant').eq('station_id', stationId),
+      supabase.from('expenses').select('id,report_date,categorie,montant,motif,photo_path,justificatif,created_by').eq('station_id', stationId),
       supabase.from('settings').select('*').maybeSingle(),
       supabase.from('v_pertes_mensuelles').select('*').eq('station_id', stationId),
       supabase.from('v_stock_valeur').select('*').eq('station_id', stationId),
@@ -661,6 +661,20 @@ export default function Finance() {
     { key: 'actions', header: '', align: 'right', render: c => can('manage_finance') && <Button size="sm" tone="danger" onClick={() => delCharge(c)} disabled={locked.has(c.mois)}>Suppr.</Button> },
   ]
 
+  // Dépenses déclarées (saisie quotidienne, table expenses) de la période — à côté des
+  // charges fixes (ci-dessus) pour voir TOUTES les charges du mois au même endroit, chacune
+  // avec son justificatif. Contrairement aux charges fixes, pas de CRUD ici : ces lignes se
+  // modifient depuis la saisie du jour (Submit.jsx), ce panneau n'est qu'une vue de contrôle.
+  const expP = [...expenses].filter(e => inPeriod((e.report_date || '').slice(0, 7))).sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''))
+  const expDeclareesColumns = [
+    { key: 'report_date', header: 'Date', render: e => frDate(e.report_date) },
+    { key: 'categorie', header: 'Catégorie', render: e => e.categorie },
+    { key: 'motif', header: 'Motif', muted: true, render: e => e.motif || '—' },
+    { key: 'photo', header: 'Justif.', render: e => e.photo_path ? <PhotoLink path={e.photo_path}>Voir</PhotoLink> : <span style={{ color: 'var(--text-muted)' }}>—</span> },
+    { key: 'par', header: 'Saisi par', muted: true, render: e => profiles[e.created_by] || '—' },
+    { key: 'montant', header: 'Montant', numeric: true, align: 'right', render: e => fcfa(e.montant) },
+  ]
+
   // Compte de résultat annuel ventilé par mois — pivot type "grand livre", lourd (12 × tout
   // recalculé) donc replié par défaut et calculé seulement si ouvert.
   const LEDGER_LINES = [
@@ -1135,6 +1149,15 @@ export default function Finance() {
         {chP.length
           ? <DataTable columns={chargesColumns} rows={[...chP].sort((a, b) => (a.mois + a.categorie).localeCompare(b.mois + b.categorie))} />
           : <PanelEmpty icon="landmark" label="Aucune charge fixe pour cette période" />}
+      </Panel>
+
+      <Panel title="Dépenses déclarées du mois" meta={mois || annee} flush>
+        <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0, padding: 'var(--gutter-panel) var(--gutter-panel) 0' }}>
+          Toutes les dépenses saisies au jour le jour (SBEE, SONEB, supérette, carburant, loyer, autres…) pour cette période, avec leur justificatif — pour modifier une ligne, passez par la saisie du jour. Les charges fixes (ci-dessus) sont saisies séparément, chaque mois.
+        </p>
+        {expP.length
+          ? <DataTable columns={expDeclareesColumns} rows={expP} />
+          : <PanelEmpty icon="landmark" label="Aucune dépense déclarée pour cette période" />}
       </Panel>
       </>}
 
