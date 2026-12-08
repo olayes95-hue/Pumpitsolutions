@@ -490,6 +490,38 @@ export default function Finance() {
     ? Math.max(0, (totCharges - commGazLub - commSuperette - autresProduits) / margeEffective)
     : null
 
+  // Moyenne du seuil de rentabilité sur les 3 derniers mois CLOS (signalé par l'utilisateur :
+  // le seuil "live" ci-dessus n'est pas parlant en cours de mois — certaines charges tombent
+  // au fur et à mesure, donc le seuil calculé sur un mois partiel bouge sans rien représenter
+  // de stable). Rejoue la même formule que ci-dessus, pour un mois donné quelconque — toujours
+  // par rapport à AUJOURD'HUI, indépendamment de l'onglet mois/année actuellement affiché.
+  function calculerSeuilMois(moisStr) {
+    const estMois = (m) => m === moisStr
+    const Vm = ventes.filter(v => estMois(v.mois))
+    const sumM = (k) => Vm.reduce((s, v) => s + N(v[k]), 0)
+    const litresM = sumM('litres_carburant')
+    const commCarbM = sumM('commission_carburant')
+    const CRm = commissionReelle.filter(c => estMois(c.mois))
+    const commGazLubM = CRm.reduce((s, c) => s + N(c.commission_gaz) + N(c.commission_lubrifiant) + N(c.commission_gaz_promo), 0)
+    const commSuperetteM = settings.superette_commission_reelle ? supCommReelle(estMois) : sumM('ventes_superette') * N(settings.taux_superette) / 100
+    const chM = charges.filter(c => c.mois === moisStr)
+    const autresProduitsM = chM.filter(c => c.categorie === REVENU_CAT).reduce((s, c) => s + N(c.montant), 0)
+    const autoChargesM = autoChargesFor(estMois)
+    const totAutoM = Object.entries(autoChargesM).filter(([cat]) => cat !== 'SUPERETTE' && !(cat === 'LOYER' && loyerSousContrat)).reduce((s, [, v]) => s + v, 0)
+    const totManuelM = chM.filter(c => c.categorie !== REVENU_CAT && c.categorie !== CAT_IMPOT_RESULTAT && !(c.categorie === 'LOYER' && loyerSousContrat)).reduce((s, c) => s + N(c.montant), 0)
+    const perteMontantM = pertes.filter(p => p.mois === moisStr).reduce((s, p) => s + N(p.perte_montant), 0)
+    const rembClientsM = rembClientsFor(estMois)
+    const loyerFixeManuelM = chM.filter(c => c.categorie === 'LOYER').reduce((s, c) => s + N(c.montant), 0)
+    const loyerAutoM = loyerMensuel.filter(r => r.mois === moisStr).reduce((s, r) => s + N(r.loyer_total), 0)
+    const loyerRetenuM = loyerSousContrat ? (loyerFixeManuelM > 0 ? loyerFixeManuelM : loyerAutoM) : 0
+    const totChargesM = totAutoM + totManuelM + perteMontantM - rembClientsM + loyerRetenuM
+    const margeEffectiveM = litresM > 0 ? commCarbM / litresM : N(settings.marge_unitaire)
+    return margeEffectiveM > 0 ? Math.max(0, (totChargesM - commGazLubM - commSuperetteM - autresProduitsM) / margeEffectiveM) : null
+  }
+  const moisClosRecents = [1, 2, 3].map(n => { const d = new Date(); d.setMonth(d.getMonth() - n); return d.toISOString().slice(0, 7) })
+  const seuilsMoisClos = moisClosRecents.map(calculerSeuilMois).filter(v => v != null)
+  const seuilRentabiliteMoyen = seuilsMoisClos.length ? seuilsMoisClos.reduce((s, v) => s + v, 0) / seuilsMoisClos.length : null
+
   // Comparaison à la période précédente (mois précédent si un mois précis est sélectionné,
   // sinon année précédente) — repère les anomalies comme le ferait un comptable.
   const prevLabel = mois
@@ -995,6 +1027,10 @@ export default function Finance() {
         {litresSeuilRentabilite != null && (
           <Kpi label="Seuil de rentabilité" value={Math.round(litresSeuilRentabilite).toLocaleString('fr-FR')} unit="L"
             sub="litres de carburant à vendre pour couvrir les charges" status={litresActuels >= litresSeuilRentabilite ? 'ok' : 'warn'} />
+        )}
+        {seuilRentabiliteMoyen != null && (
+          <Kpi label="Seuil de rentabilité moyen" value={Math.round(seuilRentabiliteMoyen).toLocaleString('fr-FR')} unit="L"
+            sub={`moyenne des ${seuilsMoisClos.length} derniers mois clos — référence stable, pas le calcul "en direct" ci-dessus`} />
         )}
         {sum('recettes_mobile_money') > 0 && (
           <Kpi label="Mobile money" value={fcfa(sum('recettes_mobile_money'))} sub="hors espèces — circuit de dépôt séparé" />
