@@ -274,7 +274,7 @@ export default function Stations() {
       jours_correction_gerant: Math.max(0, num(settings.jours_correction_gerant) ?? 2),
       deconnexion_auto_heures: Math.max(1, num(settings.deconnexion_auto_heures) ?? 24),
       photo_obligatoire: !!settings.photo_obligatoire,
-    })
+    }).eq('organisation_id', settings.organisation_id)
     error ? fail(error) : flash('Prix enregistrés')
   }
 
