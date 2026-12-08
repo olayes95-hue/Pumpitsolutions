@@ -101,7 +101,7 @@ export default function Products() {
       essence_pv: numFR(settings.essence_pv), gasoil_pv: numFR(settings.gasoil_pv),
       marge_unitaire: margeEssence ?? margeGasoil ?? 0,
       essence_pa: numFR(settings.essence_pa), gasoil_pa: numFR(settings.gasoil_pa),
-    })
+    }).eq('organisation_id', settings.organisation_id)
     error ? setErr(error.message) : flash('Prix carburant enregistrés')
   }
   useEffect(() => { setPage(1) }, [cat, search])
