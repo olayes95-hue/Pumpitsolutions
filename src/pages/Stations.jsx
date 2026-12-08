@@ -113,6 +113,9 @@ export default function Stations() {
       suivi_lub_gaz: s.suivi_lub_gaz || 'les_deux',
       mobile_money_actif: !!s.mobile_money_actif, mobile_money_operateurs: operateurs,
       marge_bon: num(s.marge_bon),
+      loyer_sous_contrat: !!s.loyer_sous_contrat, loyer_partie_fixe: num(s.loyer_partie_fixe) ?? 0,
+      loyer_taux_volume: num(s.loyer_taux_volume) ?? 0, loyer_taux_bons: num(s.loyer_taux_bons) ?? 0,
+      loyer_mode_paiement: s.loyer_sous_contrat ? (s.loyer_mode_paiement || null) : null,
     }).eq('id', s.id)
     error ? fail(error) : flash('Station enregistrée')
   }
@@ -441,6 +444,29 @@ export default function Stations() {
                     <Input value={s._operateursInput ?? (s.mobile_money_operateurs || []).join(', ')} onChange={e => upS(s.id, '_operateursInput', e.target.value)} placeholder="ex : MoMo, Moov, Celtiis" />
                   </Field>
                 )}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)', border: '1px solid var(--border-hairline)' }}>
+                <Checkbox label="Station sous contrat de loyer (partie fixe + variable)" checked={!!s.loyer_sous_contrat} onChange={v => upS(s.id, 'loyer_sous_contrat', v)} />
+                {s.loyer_sous_contrat && (<>
+                  <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>
+                    Calculé automatiquement chaque mois dans le Point financier : partie fixe + (taux au litre × litres carburant vendus) + (taux au litre à bon × litres vendus payés en bons). Aucune valeur par défaut imposée — à régler selon le contrat réel.
+                  </p>
+                  <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap' }}>
+                    <Field label="Partie fixe (F / mois)" style={{ flex: '1 1 160px' }}>
+                      <Input type="number" numeric value={s.loyer_partie_fixe ?? ''} onChange={e => upS(s.id, 'loyer_partie_fixe', e.target.value)} />
+                    </Field>
+                    <Field label="Taux au litre vendu (F/L)" style={{ flex: '1 1 160px' }}>
+                      <Input type="number" numeric value={s.loyer_taux_volume ?? ''} onChange={e => upS(s.id, 'loyer_taux_volume', e.target.value)} />
+                    </Field>
+                    <Field label="Taux au litre vendu à bon (F/L)" style={{ flex: '1 1 160px' }}>
+                      <Input type="number" numeric value={s.loyer_taux_bons ?? ''} onChange={e => upS(s.id, 'loyer_taux_bons', e.target.value)} />
+                    </Field>
+                  </div>
+                  <Field label="Mode de paiement du loyer" hint="Information seule, n'affecte pas le calcul." style={{ maxWidth: 240 }}>
+                    <Select value={s.loyer_mode_paiement || ''} onChange={e => upS(s.id, 'loyer_mode_paiement', e.target.value)} style={{ width: '100%' }}
+                      options={[{ value: '', label: '— non précisé —' }, { value: 'prelevement', label: 'Prélèvement bancaire' }, { value: 'virement', label: 'Virement' }, { value: 'bons', label: 'Bons mensuels' }]} />
+                  </Field>
+                </>)}
               </div>
               <Button tone="primary" onClick={() => saveStation(s)} style={{ alignSelf: 'flex-start' }}>Enregistrer</Button>
             </div>
