@@ -43,6 +43,7 @@ const MANUAL_CATS = ['LOYER','SALAIRES','PRELEVEMENT_GERANT','IMPOTS','HONORAIRE
 // supprimée avec les outils déjà là (photo, note...), mais exclue du total charges partout ailleurs.
 const CAT_IMPOT_RESULTAT = 'IMPOT_RESULTAT'
 const REVENU_CAT = 'AUTRES_PRODUITS'
+const POLE_LABELS = { carburant: 'Carburant', gaz: 'Gaz', lubrifiant: 'Lubrifiant', superette: 'Supérette' }
 const CAT_LABELS = { [CAT_IMPOT_RESULTAT]: 'IMPÔT SUR LES RÉSULTATS (corrige le 0,1% du CA)' }
 const CAT_OPTIONS = [...MANUAL_CATS.map(c => ({ value: c, label: CAT_LABELS[c] || c.replace(/_/g, ' ') })), { value: REVENU_CAT, label: '+ AUTRES PRODUITS (revenu)' }]
 const STATUT_OPTIONS = [{ value: 'a_payer', label: 'À payer' }, { value: 'paye', label: 'Payé' }]
@@ -80,6 +81,7 @@ export default function Finance() {
   const [settings, setSettings] = useState({ taux_gaz: 8, taux_superette: 8 })
   const [profiles, setProfiles] = useState({})     // {id: full_name} — traçabilité
   const [locked, setLocked] = useState(new Set())  // mois verrouillés ('YYYY-MM')
+  const [polesOuverts, setPolesOuverts] = useState(new Set())  // pôles dépliés dans "Dépenses déclarées du mois"
   const [ouverture, setOuverture] = useState(null) // {montant, date_ouverture, note} — solde avant le suivi app
   const [editOuverture, setEditOuverture] = useState(false)
   const [ouvertureForm, setOuvertureForm] = useState({ montant: '', date_ouverture: '', note: '' })
@@ -666,6 +668,20 @@ export default function Finance() {
   // avec son justificatif. Contrairement aux charges fixes, pas de CRUD ici : ces lignes se
   // modifient depuis la saisie du jour (Submit.jsx), ce panneau n'est qu'une vue de contrôle.
   const expP = [...expenses].filter(e => inPeriod((e.report_date || '').slice(0, 7))).sort((a, b) => (b.report_date || '').localeCompare(a.report_date || ''))
+  // Regroupées par pôle (carburant/gaz/lubrifiant/supérette) — une dépense peut être partagée
+  // entre plusieurs pôles (champ poles, voir Submit.jsx > EXPENSE_POLES), chaque part apparaît
+  // dans son pôle avec son propre montant. Poles vide (saisies d'avant ce mécanisme, ou
+  // charge non-cash) : groupées à part, "Non précisé", montant total de la ligne.
+  const expParPole = {}
+  for (const e of expP) {
+    const lignes = (e.poles || []).length ? e.poles : [{ pole: 'non_precise', montant: e.montant }]
+    for (const l of lignes) {
+      const pole = l.pole || 'non_precise'
+      ;(expParPole[pole] = expParPole[pole] || []).push({ ...e, montant: N(l.montant) })
+    }
+  }
+  const poleOrder = ['carburant', 'gaz', 'lubrifiant', 'superette', 'non_precise']
+  const polesAffiches = poleOrder.filter(p => expParPole[p]?.length)
   const expDeclareesColumns = [
     { key: 'report_date', header: 'Date', render: e => frDate(e.report_date) },
     { key: 'categorie', header: 'Catégorie', render: e => e.categorie },
@@ -1153,11 +1169,30 @@ export default function Finance() {
 
       <Panel title="Dépenses déclarées du mois" meta={mois || annee} flush>
         <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0, padding: 'var(--gutter-panel) var(--gutter-panel) 0' }}>
-          Toutes les dépenses saisies au jour le jour (SBEE, SONEB, supérette, carburant, loyer, autres…) pour cette période, avec leur justificatif — pour modifier une ligne, passez par la saisie du jour. Les charges fixes (ci-dessus) sont saisies séparément, chaque mois.
+          Toutes les dépenses saisies au jour le jour (SBEE, SONEB, supérette, carburant, loyer, autres…) pour cette période, regroupées par pôle — dépliez un pôle pour voir le détail avec justificatif. Pour modifier une ligne, passez par la saisie du jour. Les charges fixes (ci-dessus) sont saisies séparément, chaque mois.
         </p>
-        {expP.length
-          ? <DataTable columns={expDeclareesColumns} rows={expP} />
-          : <PanelEmpty icon="landmark" label="Aucune dépense déclarée pour cette période" />}
+        {!polesAffiches.length ? <PanelEmpty icon="landmark" label="Aucune dépense déclarée pour cette période" /> : (
+          <div style={{ display: 'flex', flexDirection: 'column' }}>
+            {polesAffiches.map(pole => {
+              const lignes = expParPole[pole]
+              const total = lignes.reduce((s, l) => s + N(l.montant), 0)
+              const ouvert = polesOuverts.has(pole)
+              return (
+                <div key={pole} style={{ borderTop: '1px solid var(--border-hairline)' }}>
+                  <div onClick={() => setPolesOuverts(p => { const s = new Set(p); s.has(pole) ? s.delete(pole) : s.add(pole); return s })}
+                    style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--sp-4) var(--gutter-panel)' }}>
+                    <span style={{ font: '600 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>
+                      {ouvert ? '▾' : '▸'} {POLE_LABELS[pole] || 'Non précisé'}
+                      <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 'var(--sp-3)' }}>{lignes.length} ligne{lignes.length > 1 ? 's' : ''}</span>
+                    </span>
+                    <span style={{ font: '700 15px/1.3 var(--font-ui)' }}>{fcfa(total)}</span>
+                  </div>
+                  {ouvert && <DataTable columns={expDeclareesColumns} rows={lignes} />}
+                </div>
+              )
+            })}
+          </div>
+        )}
       </Panel>
       </>}
 
