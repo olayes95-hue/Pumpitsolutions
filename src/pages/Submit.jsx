@@ -166,6 +166,9 @@ export default function Submit() {
   const [depLignes, setDepLignes] = useState([])       // lignes en édition pour depDate : [{product_id, nom, quantite, prix_unitaire, montant}]
   const [depSearch, setDepSearch] = useState('')
   const [depBusy, setDepBusy] = useState(false)
+  // CA supérette déclaré par le chef de piste (daily_reports.superette_espece) sans détail
+  // par article de la vendeuse (superette_sales) encore manquant ou incomplet pour ce jour.
+  const [ventesADetailler, setVentesADetailler] = useState([])
   const [prevMorning, setPrevMorning] = useState(null) // index compteur matin du dernier jour saisi
   const [meterWarn, setMeterWarn] = useState('')       // avertissement index incohérent
   const [forceMeter, setForceMeter] = useState(false)  // forcer malgré l'avertissement
@@ -276,6 +279,28 @@ export default function Submit() {
     })
   }, [isVendeuse, stationId])
   useEffect(() => { chargerDepensesADetailler() }, [chargerDepensesADetailler])
+
+  // CA supérette déclaré par le chef de piste sans détail par article correspondant — même
+  // esprit que les dépenses à détailler ci-dessus, mais la vendeuse a déjà le mécanisme qu'il
+  // faut (ses champs « vendu » habituels, plus bas) : ici on se contente de repérer les jours
+  // concernés et de l'y amener, sans nouveau mécanisme de saisie.
+  const chargerVentesADetailler = useCallback(() => {
+    if (!isVendeuse || !stationId) return
+    const depuis = daysAgoIso(180)
+    Promise.all([
+      supabase.from('daily_reports').select('report_date, superette_espece').eq('station_id', stationId).gt('superette_espece', 0).gte('report_date', depuis),
+      supabase.from('superette_sales').select('report_date, montant').eq('station_id', stationId).gte('report_date', depuis),
+    ]).then(([dr, ss]) => {
+      const detailles = {}
+      for (const r of (ss.data || [])) detailles[r.report_date] = (detailles[r.report_date] || 0) + N(r.montant)
+      const pendentes = (dr.data || [])
+        .map(r => ({ report_date: r.report_date, caDeclare: N(r.superette_espece), caDetaille: detailles[r.report_date] || 0 }))
+        .filter(p => p.caDeclare - p.caDetaille > 1)
+        .sort((a, b) => b.report_date.localeCompare(a.report_date))
+      setVentesADetailler(pendentes)
+    })
+  }, [isVendeuse, stationId])
+  useEffect(() => { chargerVentesADetailler() }, [chargerVentesADetailler])
 
   function ouvrirDetailDepense(reportDate) {
     setDepDate(reportDate); setDepSearch(''); setErr('')
@@ -963,6 +988,7 @@ export default function Submit() {
       })
       if (error) throw error
       setMsg('Supérette enregistrée')
+      chargerVentesADetailler()
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (e) { setErr(e.message || String(e)) } finally { setBusy(false) }
   }
@@ -1000,6 +1026,28 @@ export default function Submit() {
       {err && <AlertBanner tone="alarm" title="Erreur">{err}</AlertBanner>}
       {msg && <AlertBanner tone="ok" title="Succès">{msg}</AlertBanner>}
       {locked && <AlertBanner tone="alarm" title="Verrouillé">{lockedMsg}</AlertBanner>}
+
+      {ventesADetailler.length > 0 && (
+        <Panel title="CA supérette à détailler" meta={`${ventesADetailler.length} en attente`}>
+          <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
+            Le chef de piste a déclaré ces montants d'espèces supérette sans détail par article de votre part. Cliquez pour compléter cette journée ci-dessous.
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+            {ventesADetailler.map(v => (
+              <div key={v.report_date} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--sp-3)', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)' }}>
+                <div>
+                  <span style={{ font: '600 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{frDate(v.report_date)}</span>
+                  <span style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', marginLeft: 'var(--sp-3)' }}>
+                    {fcfa(v.caDeclare)} déclarés{v.caDetaille > 0 && <> · {fcfa(v.caDetaille)} détaillés</>}
+                  </span>
+                </div>
+                <Button size="sm" tone="dark" onClick={() => { setDate(v.report_date); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>Compléter cette journée</Button>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+
       <Panel title="Supérette — saisie du jour">
         <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
           Recherchez un produit puis indiquez ce qui a été <b>vendu</b>, <b>reçu</b> (livraison non enregistrée ailleurs) ou <b>périmé/à jeter</b>. Chaque produit cherché reste affiché pour que vous puissiez continuer avec le suivant.
