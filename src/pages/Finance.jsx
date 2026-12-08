@@ -215,7 +215,8 @@ export default function Finance() {
           : vS.reduce((s, r) => s + N(r.ventes_superette), 0) * N(settings.taux_superette) / 100
         const autresProduitsS = chS.filter(c => c.categorie === REVENU_CAT).reduce((s, c) => s + N(c.montant), 0)
         const totManuelS = chS.filter(c => c.categorie !== REVENU_CAT && c.categorie !== CAT_IMPOT_RESULTAT).reduce((s, c) => s + N(c.montant), 0)
-        const totAutoS = expS.reduce((s, r) => s + N(r.montant), 0)
+        // SUPERETTE exclue du résultat officiel, même raison que le calcul mono-station plus bas.
+        const totAutoS = expS.filter(r => r.categorie !== 'SUPERETTE').reduce((s, r) => s + N(r.montant), 0)
         const perteMontantS = peS.reduce((s, r) => s + N(r.perte_montant), 0)
         const rembClientsS = crmS.reduce((s, r) => s + N(r.montant), 0)
         const produitsS = commCarbS + commGazLubS + commSuperetteS + autresProduitsS
@@ -280,7 +281,16 @@ export default function Finance() {
     return m
   }
   const autoCharges = autoChargesFor(inPeriod)
-  const totAuto = Object.values(autoCharges).reduce((s, v) => s + v, 0)
+  // SUPERETTE exclue du résultat officiel (pas de totAuto) : la commission supérette
+  // (ci-dessous, taux % des ventes — jamais une vraie marge nette) ne couvre jamais le coût
+  // réel des achats déclarés, donc les compter ENSEMBLE double-déduisait le coût d'achat —
+  // déjà implicitement absent de la commission (qui n'est qu'un pourcentage du chiffre
+  // d'affaires, pas vente−achat) — vérifié avec l'utilisateur sur un vrai cas (Vedoko,
+  // octobre : commission 53 814 F, achats déclarés 502 735 F, résultat −448 921 F sur la
+  // seule activité supérette). Même traitement que le carburant, qui n'a jamais compté son
+  // achat (fuel_orders) dans ce total — les dépenses SUPERETTE restent visibles ailleurs
+  // (panneau "Dépenses déclarées du mois" plus bas), juste hors du calcul du résultat.
+  const totAuto = Object.entries(autoCharges).filter(([cat]) => cat !== 'SUPERETTE').reduce((s, [, v]) => s + v, 0)
   // Remboursements reçus de clients à crédit, sur la période — vient annuler la charge
   // correspondante (voir commentaire ci-dessus). report_date = date de réception du remboursement.
   function rembClientsFor(predicate) {
@@ -396,7 +406,6 @@ export default function Finance() {
     { id: 'sbee', label: 'SBEE (auto, depuis dépenses)', value: fcfa(autoCharges.SBEE) },
     ...(autoCharges.SONEB > 0 ? [{ id: 'soneb', label: 'SONEB (auto, depuis dépenses)', value: fcfa(autoCharges.SONEB) }] : []),
     { id: 'carb', label: 'Carburant / déplacement (auto)', value: fcfa(autoCharges.CARBURANT) },
-    ...(autoCharges.SUPERETTE > 0 ? [{ id: 'depSuperette', label: 'Achats supérette (dépenses, auto)', value: fcfa(autoCharges.SUPERETTE) }] : []),
     ...(autoCharges.AUTRE > 0 ? [{ id: 'depAutre', label: 'Autres dépenses (auto, depuis dépenses — loyer, etc.)', value: fcfa(autoCharges.AUTRE) }] : []),
     ...(rembClients > 0 ? [{ id: 'remb', label: 'Remboursements clients à crédit reçus (annule la charge)', value: `− ${fcfa(rembClients)}` }] : []),
     ...(perteMontant > 0 ? [{ id: 'perte', label: 'Pertes livraison (auto)', value: fcfa(perteMontant) }] : []),
@@ -630,7 +639,6 @@ export default function Finance() {
       { poste: 'SBEE (auto)', montant: Math.round(N(autoCharges.SBEE)) },
       { poste: 'SONEB (auto)', montant: Math.round(N(autoCharges.SONEB)) },
       { poste: 'Carburant / déplacement (auto)', montant: Math.round(N(autoCharges.CARBURANT)) },
-      { poste: 'Achats supérette (dépenses, auto)', montant: Math.round(N(autoCharges.SUPERETTE)) },
       { poste: 'Autres dépenses (auto — loyer, etc.)', montant: Math.round(N(autoCharges.AUTRE)) },
       { poste: 'Pertes livraison (auto)', montant: Math.round(perteMontant) },
       { poste: 'Charges fixes', montant: Math.round(totManuel) },
