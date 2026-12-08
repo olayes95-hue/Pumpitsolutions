@@ -360,7 +360,7 @@ export default function Clients() {
                 <Field label="Symbole de la devise" hint="ex : F, ₦, GH₵" style={{ flex: '1 1 140px' }}>
                   <Input value={fiche.devise_symbole || ''} onChange={e => setFiche({ ...fiche, devise_symbole: e.target.value })} onBlur={() => majClient({ devise_symbole: fiche.devise_symbole || 'F' }, 'Devise enregistrée.')} />
                 </Field>
-                <Field label="Impôt sur les résultats (%)" hint="0,1 au Bénin" style={{ flex: '1 1 140px' }}>
+                <Field label="Impôt sur les résultats (%)" hint="% des commissions (produits), pas du chiffre d'affaires" style={{ flex: '1 1 140px' }}>
                   <Input numeric inputMode="decimal" value={fiche.taux_impot_resultat_pct ?? (Number(fiche.taux_impot_resultat || 0) * 100)}
                     onChange={e => setFiche({ ...fiche, taux_impot_resultat_pct: e.target.value })}
                     onBlur={() => majClient({ taux_impot_resultat: (Number(String(fiche.taux_impot_resultat_pct ?? (Number(fiche.taux_impot_resultat || 0) * 100)).replace(',', '.')) || 0) / 100 }, 'Taux d\'impôt enregistré.')} />
