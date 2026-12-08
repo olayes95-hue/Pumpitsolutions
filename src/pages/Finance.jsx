@@ -136,7 +136,7 @@ export default function Finance() {
       // hors annulée). Carburant coûte quantite_commandee × prix_achat (pas de montant_paiement
       // sur ces lignes) ; gaz/lubrifiant/supérette ont déjà montant_paiement précalculé (y
       // compris consigne gaz, prix au détail/gros supérette) — pas besoin de le recalculer.
-      supabase.from('fuel_orders').select('report_date,quantite_commandee,prix_achat,montant_paiement,categorie,statut').eq('station_id', stationId).in('statut', ['lancee', 'partielle', 'recue']),
+      supabase.from('fuel_orders').select('report_date,date_lancement,quantite_commandee,prix_achat,montant_paiement,categorie,statut').eq('station_id', stationId).in('statut', ['lancee', 'partielle', 'recue']),
       supabase.from('gaz_promo_receptions').select('statut,montant_retour_fournisseur,date_echeance').eq('station_id', stationId),
     ])
     setVentes(v.data || []); setCharges(c.data || []); setExpenses(e.data || []); setCommissionReelle(cr.data || []); setCommissionSuperette(cs.data || [])
@@ -323,16 +323,22 @@ export default function Finance() {
   const achatCarburant = pertesP.reduce((s, p) => s + N(p.achat_carburant), 0)
   const commandesP = commandesTousPoles.filter(o => inPeriod((o.report_date || '').slice(0, 7)))
   // "Commandé" (toggle utilisateur, tous pôles) — même si une commande n'est pas encore reçue,
-  // la somme engagée ce mois-ci. Attention si inclus dans le total : double compte possible avec
-  // "Commandes en cours" (actif du Bilan pour ce qui n'est pas encore reçu) — choix assumé de
-  // l'utilisateur quand il active la bascule, pas le réglage par défaut. Carburant coûte
-  // quantite_commandee × prix_achat (pas de montant_paiement sur ces lignes-là) ; gaz/lubrifiant/
-  // supérette utilisent directement montant_paiement (déjà calculé avec consigne/détail/gros).
-  const achatCarburantCommande = commandesP.filter(o => (o.categorie || 'carburant') === 'carburant')
+  // la somme engagée ce mois-ci. Rattaché à la date de LANCEMENT, pas de réception (commandesP,
+  // ci-dessus) — une commande lancée en novembre et reçue en décembre doit apparaître dans le
+  // "commandé" de novembre, pas dans celui de décembre (bug signalé par l'utilisateur : avec
+  // report_date, elle n'apparaissait dans AUCUN des deux mois sous "commandé", puisque
+  // report_date n'est connu qu'à la réception). Attention si inclus dans le total : double
+  // compte possible avec "Commandes en cours" (actif du Bilan pour ce qui n'est pas encore
+  // reçu) — choix assumé de l'utilisateur quand il active la bascule, pas le réglage par
+  // défaut. Carburant coûte quantite_commandee × prix_achat (pas de montant_paiement sur ces
+  // lignes-là) ; gaz/lubrifiant/supérette utilisent directement montant_paiement (déjà calculé
+  // avec consigne/détail/gros).
+  const commandesLancementP = commandesTousPoles.filter(o => inPeriod((o.date_lancement || '').slice(0, 7)))
+  const achatCarburantCommande = commandesLancementP.filter(o => (o.categorie || 'carburant') === 'carburant')
     .reduce((s, o) => s + N(o.quantite_commandee) * N(o.prix_achat), 0)
-  const achatGazCommande = commandesP.filter(o => o.categorie === 'gaz').reduce((s, o) => s + N(o.montant_paiement), 0)
-  const achatLubrifiantCommande = commandesP.filter(o => o.categorie === 'lubrifiant').reduce((s, o) => s + N(o.montant_paiement), 0)
-  const achatSuperetteCommande = commandesP.filter(o => o.categorie === 'superette').reduce((s, o) => s + N(o.montant_paiement), 0)
+  const achatGazCommande = commandesLancementP.filter(o => o.categorie === 'gaz').reduce((s, o) => s + N(o.montant_paiement), 0)
+  const achatLubrifiantCommande = commandesLancementP.filter(o => o.categorie === 'lubrifiant').reduce((s, o) => s + N(o.montant_paiement), 0)
+  const achatSuperetteCommande = commandesLancementP.filter(o => o.categorie === 'superette').reduce((s, o) => s + N(o.montant_paiement), 0)
   const achatCarburantNonRecu = Math.max(achatCarburantCommande - achatCarburant, 0)
   const achatCarburantRetenu = achatCarburantInclutNonRecu ? achatCarburantCommande : achatCarburant
   const deliveriesP = deliveries.filter(d => inPeriod((d.report_date || '').slice(0, 7)))
