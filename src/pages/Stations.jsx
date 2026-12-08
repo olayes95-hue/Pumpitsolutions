@@ -51,6 +51,8 @@ export default function Stations() {
   const [newName, setNewName] = useState('')
   const [rhDetailId, setRhDetailId] = useState(null)   // profil ouvert dans le Drawer Fiche RH
   const [rhForm, setRhForm] = useState({})
+  const [permOverrides, setPermOverrides] = useState([])   // profile_permissions_override — toute l'organisation
+  const [permDetailId, setPermDetailId] = useState(null)   // profil ouvert dans le Drawer Permissions
   // Onglets visibles selon les permissions du profil courant — Rôles/Paramètres restent
   // strictement admin, Stations/Équipe deviennent délégables via manage_stations_config/manage_team.
   const TABS = [
@@ -63,7 +65,7 @@ export default function Stations() {
   const [tab, setTab] = useState(() => TABS[0]?.value || 'stations')
 
   async function load() {
-    const [s, u, st, r, p, rp, ps, ec, fo, bc, em, cp, sm] = await Promise.all([
+    const [s, u, st, r, p, rp, ppo, ps, ec, fo, bc, em, cp, sm] = await Promise.all([
       supabase.from('stations').select('*').order('id'),
       // plateforme_role IS NULL : le personnel PumpIT (super_admin compris, même testé "dans" un
       // tenant, et les agents commerciaux/support/comptable) ne doit JAMAIS apparaître dans
@@ -75,6 +77,7 @@ export default function Stations() {
       supabase.from('roles').select('*').order('created_at'),
       supabase.from('permissions').select('*').order('category').order('label'),
       supabase.from('role_permissions').select('*'),
+      supabase.from('profile_permissions_override').select('*'),
       supabase.from('profile_stations').select('*'),
       supabase.from('expense_categories').select('*').order('ordre'),
       supabase.from('formules').select('key, label, max_utilisateurs_station'),
@@ -86,6 +89,7 @@ export default function Stations() {
     const emailById = new Map((em.data || []).map(x => [x.id, x.email]))
     setStations(s.data || []); setUsers((u.data || []).map(x => ({ ...x, email: emailById.get(x.id) || '' }))); setSettings(st.data || null)
     setRoles(r.data || []); setPermissions(p.data || []); setRolePerms(rp.data || [])
+    setPermOverrides(ppo.data || [])
     setCarburantProduits(cp.data || []); setMachines(sm.data || [])
     const psm = {}; for (const x of (ps.data || [])) (psm[x.profile_id] = psm[x.profile_id] || []).push(x.station_id)
     setProfileStations(psm)
@@ -244,6 +248,21 @@ export default function Stations() {
       : await supabase.from('role_permissions').delete().eq('role_key', roleKey).eq('permission_key', permKey)
     error ? fail(error) : load()
   }
+  // Permissions personnalisées par utilisateur (migration_v198), en plus du rôle — pour un
+  // administrateur de station, sur un utilisateur précis de sa propre organisation.
+  function openPerm(u) { setPermDetailId(u.id) }
+  const userOverride = (userId, permKey) => permOverrides.find(o => o.user_id === userId && o.permission_key === permKey)
+  // État effectif pour CET utilisateur : la surcharge si elle existe, sinon le défaut du rôle.
+  const hasEffectivePerm = (u, permKey) => { const o = userOverride(u.id, permKey); return o ? o.granted : hasPerm(u.role, permKey) }
+  async function toggleUserPerm(u, permKey, checked) {
+    const roleDefault = hasPerm(u.role, permKey)
+    // Si la case demandée correspond au défaut du rôle, on retire la surcharge (retour pur à
+    // l'héritage) plutôt que de stocker une ligne redondante qui ne changerait rien.
+    const { error } = checked === roleDefault
+      ? await supabase.from('profile_permissions_override').delete().eq('user_id', u.id).eq('permission_key', permKey)
+      : await supabase.from('profile_permissions_override').upsert({ user_id: u.id, permission_key: permKey, granted: checked })
+    error ? fail(error) : load()
+  }
   async function savePrices(e) {
     e.preventDefault()
     const { error } = await supabase.from('settings').update({
@@ -357,6 +376,8 @@ export default function Stations() {
   const userColumns = [
     ...stationCols,
     ...(has('rh_leger') ? [{ key: 'rh', header: '', align: 'right', render: u => <Button size="sm" onClick={() => openRh(u)}>Fiche RH</Button> }] : []),
+    // Réservé à isAdmin (pas manage_team) : plus sensible que d'assigner un rôle/une station.
+    ...(isAdmin ? [{ key: 'perms', header: '', align: 'right', render: u => u.role !== 'admin' && <Button size="sm" onClick={() => openPerm(u)}>Permissions</Button> }] : []),
     ...(peutGererEquipe ? [{ key: 'actions', header: '', align: 'right', render: u => (
       <div style={{ display: 'flex', gap: 'var(--sp-2)', justifyContent: 'flex-end' }}>
         <Button size="sm" tone="dark" onClick={() => saveUser(u)}>OK</Button>
@@ -367,6 +388,7 @@ export default function Stations() {
   const pendingUsers = users.filter(u => !u.approved)
   const activeUsers = users.filter(u => u.approved)
   const rhDetail = activeUsers.find(u => u.id === rhDetailId)
+  const permDetail = activeUsers.find(u => u.id === permDetailId)
   const vmRh = rhDetail && etatVisiteMedicale(rhDetail, today())
   const ctRh = rhDetail && etatContrat(rhDetail, today())
   // Personnel à surveiller : visite médicale en retard, ou contrat à échéance sous 30 jours —
@@ -573,6 +595,29 @@ export default function Stations() {
             </div>
           </>)}
         </>}
+      </Drawer>
+
+      <Drawer open={!!permDetailId} onClose={() => setPermDetailId(null)} title={permDetail?.full_name || ''} meta="Permissions personnalisées">
+        {permDetail && <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)', paddingTop: 'var(--sp-3)' }}>
+          <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>
+            Par défaut, {permDetail.full_name} a les permissions de son rôle ({roles.find(r => r.key === permDetail.role)?.label || permDetail.role}).
+            Cochez ou décochez pour ajuster SON accès uniquement — les autres utilisateurs du même rôle ne sont pas concernés.
+            Une case marquée <b>•</b> diffère du défaut du rôle.
+          </p>
+          {Object.entries(groupBy(permissions, 'category')).map(([cat, perms]) => (
+            <div key={cat}>
+              <div style={{ font: 'var(--fw-semibold) 13px/1.25 var(--font-ui)', color: 'var(--text-muted)', marginBottom: 'var(--sp-2)' }}>{cat}</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                {perms.map(p => (
+                  <Checkbox key={p.key}
+                    label={userOverride(permDetail.id, p.key) ? `${p.label} •` : p.label}
+                    checked={hasEffectivePerm(permDetail, p.key)}
+                    onChange={v => toggleUserPerm(permDetail, p.key, v)} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>}
       </Drawer>
 
       {tab === 'roles' && (

@@ -48,16 +48,21 @@ export function AuthProvider({ children }) {
     // role_permissions est une toute petite table (une poignée de lignes, tous rôles confondus) —
     // la charger en ENTIER en parallèle du profil, plutôt qu'après (filtrée par rôle), retire un
     // aller-retour réseau séquentiel du chemin critique de CHAQUE chargement de page.
-    const [{ data }, { data: rp }] = await Promise.all([
+    const [{ data }, { data: rp }, { data: ov }] = await Promise.all([
       supabase.from('profiles').select('*').eq('id', userId).single(),
       supabase.from('role_permissions').select('role_key,permission_key'),
+      supabase.from('profile_permissions_override').select('permission_key,granted').eq('user_id', userId),
     ])
     setProfile(data || null)
     // L'admin n'a jamais de ligne dans role_permissions (son accès passe toujours par
     // is_admin() côté RLS / isAdmin côté front, jamais par la matrice) — inutile de s'en
     // servir pour lui, et ça évite qu'une matrice mal configurée le concerne un jour.
     if (data && data.role !== 'admin') {
-      setPermissions(new Set((rp || []).filter(r => r.role_key === data.role).map(r => r.permission_key)))
+      const base = new Set((rp || []).filter(r => r.role_key === data.role).map(r => r.permission_key))
+      // Surcharges par utilisateur (migration_v198) — même logique que has_permission()/
+      // my_permissions() côté base : une surcharge explicite l'emporte sur le rôle.
+      for (const o of (ov || [])) { if (o.granted) base.add(o.permission_key); else base.delete(o.permission_key) }
+      setPermissions(base)
     } else {
       setPermissions(new Set())
     }
