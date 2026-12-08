@@ -103,6 +103,7 @@ export default function Finance() {
   const [mois, setMois] = useState(today().slice(0, 7))
   const [nc, setNc] = useState(blankCharge())
   const [ncPhotoBusy, setNcPhotoBusy] = useState(false)
+  const [loyerValideInput, setLoyerValideInput] = useState('')
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('')
   const [tab, setTab] = useState('apercu')
   const [rapportExport, setRapportExport] = useState(null)   // {rapport, station} — ouvre RapportSheet quand renseigné
@@ -187,7 +188,7 @@ export default function Finance() {
     if (!vueConsolidee) return
     const ids = stationIdsActifs
     ;(async () => {
-      const [v, cr, cs, exp, pe, ch, crm, cb] = await Promise.all([
+      const [v, cr, cs, exp, pe, ch, crm, cb, loy] = await Promise.all([
         supabase.from('v_ventes_mensuelles').select('station_id,mois,commission_carburant,ventes_superette').in('station_id', ids),
         supabase.from('v_commission_reelle_mensuelle').select('station_id,mois,commission_gaz,commission_lubrifiant,commission_gaz_promo').in('station_id', ids),
         supabase.from('v_commission_superette_mensuelle').select('station_id,mois,commission_superette').in('station_id', ids),
@@ -196,6 +197,7 @@ export default function Finance() {
         supabase.from('charges').select('station_id,mois,categorie,montant').in('station_id', ids),
         supabase.from('client_remboursements').select('station_id,report_date,montant').in('station_id', ids),
         supabase.from('v_compte_bancaire').select('*').in('station_id', ids),
+        supabase.from('v_loyer_mensuel').select('station_id,mois,loyer_total').in('station_id', ids),
       ])
       // Même formule que le calcul mono-station ci-dessus (produits/totCharges/resultat), rejouée
       // station par station — settings (taux/commission réelle supérette) est un réglage global à
@@ -217,13 +219,19 @@ export default function Finance() {
           ? csS.reduce((s, r) => s + N(r.commission_superette), 0)
           : vS.reduce((s, r) => s + N(r.ventes_superette), 0) * N(settings.taux_superette) / 100
         const autresProduitsS = chS.filter(c => c.categorie === REVENU_CAT).reduce((s, c) => s + N(c.montant), 0)
-        const totManuelS = chS.filter(c => c.categorie !== REVENU_CAT && c.categorie !== CAT_IMPOT_RESULTAT).reduce((s, c) => s + N(c.montant), 0)
+        // Loyer sous contrat (même logique que le calcul mono-station plus bas) : le loyer
+        // déclaré/saisi ne compte plus tel quel tant qu'il n'est pas validé par un supérieur.
+        const loyerSousContratS = !!stations.find(s => s.id === id)?.loyer_sous_contrat
+        const loyerFixeManuelMoisS = chS.filter(c => c.categorie === 'LOYER').reduce((s, c) => s + N(c.montant), 0)
+        const loyerAutoS = (loy.data || []).filter(r => r.station_id === id && inPeriodC(r.mois)).reduce((s, r) => s + N(r.loyer_total), 0)
+        const loyerRetenuS = loyerSousContratS ? (loyerFixeManuelMoisS > 0 ? loyerFixeManuelMoisS : loyerAutoS) : 0
+        const totManuelS = chS.filter(c => c.categorie !== REVENU_CAT && c.categorie !== CAT_IMPOT_RESULTAT && !(c.categorie === 'LOYER' && loyerSousContratS)).reduce((s, c) => s + N(c.montant), 0)
         // SUPERETTE exclue du résultat officiel, même raison que le calcul mono-station plus bas.
-        const totAutoS = expS.filter(r => r.categorie !== 'SUPERETTE').reduce((s, r) => s + N(r.montant), 0)
+        const totAutoS = expS.filter(r => r.categorie !== 'SUPERETTE' && !(r.categorie === 'LOYER' && loyerSousContratS)).reduce((s, r) => s + N(r.montant), 0)
         const perteMontantS = peS.reduce((s, r) => s + N(r.perte_montant), 0)
         const rembClientsS = crmS.reduce((s, r) => s + N(r.montant), 0)
         const produitsS = commCarbS + commGazLubS + commSuperetteS + autresProduitsS
-        const totChargesS = totAutoS + totManuelS + perteMontantS - rembClientsS
+        const totChargesS = totAutoS + totManuelS + perteMontantS - rembClientsS + loyerRetenuS
         return { station_id: id, produits: produitsS, totCharges: totChargesS, resultat: produitsS - totChargesS }
       })
       setConsolideRows(rows)
@@ -284,6 +292,11 @@ export default function Finance() {
     return m
   }
   const autoCharges = autoChargesFor(inPeriod)
+  // Station sous contrat de loyer (migration_v194) : le loyer déclaré par le gérant
+  // (dépense du jour) ou saisi en Charges fixes n'est plus compté tel quel dans totAuto/
+  // totManuel — il doit d'abord être validé par un supérieur (manage_finance), voir
+  // loyerRetenu plus bas. Pour une station PAS sous contrat, rien ne change.
+  const loyerSousContrat = !!current?.loyer_sous_contrat
   // SUPERETTE exclue du résultat officiel (pas de totAuto) : la commission supérette
   // (ci-dessous, taux % des ventes — jamais une vraie marge nette) ne couvre jamais le coût
   // réel des achats déclarés, donc les compter ENSEMBLE double-déduisait le coût d'achat —
@@ -293,7 +306,9 @@ export default function Finance() {
   // seule activité supérette). Même traitement que le carburant, qui n'a jamais compté son
   // achat (fuel_orders) dans ce total — les dépenses SUPERETTE restent visibles ailleurs
   // (panneau "Dépenses déclarées du mois" plus bas), juste hors du calcul du résultat.
-  const totAuto = Object.entries(autoCharges).filter(([cat]) => cat !== 'SUPERETTE').reduce((s, [, v]) => s + v, 0)
+  const totAuto = Object.entries(autoCharges)
+    .filter(([cat]) => cat !== 'SUPERETTE' && !(cat === 'LOYER' && loyerSousContrat))
+    .reduce((s, [, v]) => s + v, 0)
   // Remboursements reçus de clients à crédit, sur la période — vient annuler la charge
   // correspondante (voir commentaire ci-dessus). report_date = date de réception du remboursement.
   function rembClientsFor(predicate) {
@@ -304,7 +319,7 @@ export default function Finance() {
   // charges MANUELLES
   const chP = charges.filter(c => inPeriod(c.mois))
   const autresProduits = chP.filter(c => c.categorie === REVENU_CAT).reduce((s, c) => s + N(c.montant), 0)
-  const totManuel = chP.filter(c => c.categorie !== REVENU_CAT && c.categorie !== CAT_IMPOT_RESULTAT).reduce((s, c) => s + N(c.montant), 0)
+  const totManuel = chP.filter(c => c.categorie !== REVENU_CAT && c.categorie !== CAT_IMPOT_RESULTAT && !(c.categorie === 'LOYER' && loyerSousContrat)).reduce((s, c) => s + N(c.montant), 0)
   const chargesAPayer = chP.filter(c => c.categorie !== REVENU_CAT && c.statut !== 'paye').reduce((s, c) => s + N(c.montant), 0)
   // Détail « Impôts et taxes » : déjà compté dans totManuel (catégorie IMPOTS, saisie à la main)
   // — extrait ici uniquement pour l'affichage séparé demandé, ne change rien au calcul du résultat.
@@ -324,7 +339,15 @@ export default function Finance() {
   // (migration_v194). Vide pour toute station non configurée : aucun changement pour elles.
   const loyerP = loyerMensuel.filter(r => inPeriod(r.mois))
   const loyerAuto = loyerP.reduce((s, r) => s + N(r.loyer_total), 0)
-  const totCharges = totAuto + totManuel + perteMontant - rembClients + loyerAuto
+  // Demandé par l'utilisateur : pour une station sous contrat, le montant calculé n'est
+  // qu'une ESTIMATION tant qu'un supérieur (manage_finance) n'a pas validé le loyer réel —
+  // en reprenant ou en corrigeant le montant déclaré par le gérant (dépense du jour), sous
+  // forme d'une Charges fixes LOYER pour ce mois (réutilise le mécanisme existant, déjà
+  // réservé à manage_finance — c'est "le supérieur" ici). Dès qu'elle existe, elle remplace
+  // l'estimation calculée ; avant, l'estimation reste utilisée dans le résultat.
+  const loyerFixeManuelMois = chP.filter(c => c.categorie === 'LOYER').reduce((s, c) => s + N(c.montant), 0)
+  const loyerRetenu = loyerSousContrat ? (loyerFixeManuelMois > 0 ? loyerFixeManuelMois : loyerAuto) : 0
+  const totCharges = totAuto + totManuel + perteMontant - rembClients + loyerRetenu
   const produits = commCarb + commGazLub + commSuperette + autresProduits
   const resultat = produits - totCharges
 
@@ -417,7 +440,10 @@ export default function Finance() {
     ...(autoCharges.AUTRE > 0 ? [{ id: 'depAutre', label: 'Autres dépenses (auto, depuis dépenses — loyer, etc.)', value: fcfa(autoCharges.AUTRE) }] : []),
     ...(rembClients > 0 ? [{ id: 'remb', label: 'Remboursements clients à crédit reçus (annule la charge)', value: `− ${fcfa(rembClients)}` }] : []),
     ...(perteMontant > 0 ? [{ id: 'perte', label: 'Pertes livraison (auto)', value: fcfa(perteMontant) }] : []),
-    ...(loyerAuto > 0 ? [{ id: 'loyerAuto', label: `Loyer (auto — fixe ${fcfa(loyerP.reduce((s, r) => s + N(r.loyer_fixe), 0))} + variable ${fcfa(loyerP.reduce((s, r) => s + N(r.loyer_variable_volume) + N(r.loyer_variable_bons), 0))})`, value: fcfa(loyerAuto) }] : []),
+    ...(loyerRetenu > 0 ? [{ id: 'loyerAuto', label: loyerFixeManuelMois > 0
+        ? `Loyer (validé par le supérieur — calculé : ${fcfa(loyerAuto)})`
+        : `Loyer (estimation auto — fixe ${fcfa(loyerP.reduce((s, r) => s + N(r.loyer_fixe), 0))} + variable ${fcfa(loyerP.reduce((s, r) => s + N(r.loyer_variable_volume) + N(r.loyer_variable_bons), 0))}, en attente de validation)`,
+      value: fcfa(loyerRetenu) }] : []),
     { id: 'chargesFixes', label: 'Charges fixes (saisies)', value: fcfa(totManuel) },
     ...(impotsTaxes > 0 ? [{ id: 'impotsTaxes', label: 'dont impôts et taxes', value: fcfa(impotsTaxes) }] : []),
     { id: 'resultat', kind: 'total', label: 'RÉSULTAT', value: fcfa(resultat), color: resultat < 0 ? 'var(--state-alarm)' : 'var(--state-ok)' },
@@ -557,6 +583,21 @@ export default function Finance() {
   async function delCharge(c) {
     if (locked.has(c.mois)) { setErr('Ce mois est verrouillé.'); return }
     await supabase.from('charges').delete().eq('id', c.id); load()
+  }
+  // Validation du loyer (station sous contrat) par un supérieur (manage_finance) : reprend
+  // ou corrige le montant déclaré par le gérant, l'enregistre comme Charges fixes LOYER —
+  // dès lors cette ligne remplace l'estimation calculée dans le résultat (voir loyerRetenu).
+  async function validerLoyer() {
+    setErr('')
+    if (!mois) { setErr('Choisissez un mois précis pour valider le loyer.'); return }
+    if (locked.has(mois)) { setErr('Ce mois est verrouillé — déverrouille-le pour valider le loyer.'); return }
+    const montant = N(loyerValideInput) || N(autoCharges.LOYER) || loyerAuto
+    if (!montant) return
+    const { error } = await supabase.from('charges').insert({
+      station_id: stationId, mois, categorie: 'LOYER', montant, statut: 'a_payer', created_by: session.user.id,
+      note: 'Loyer validé (déclaré par le gérant, repris ou corrigé par le supérieur)',
+    })
+    if (error) setErr(error.message); else { setLoyerValideInput(''); flash('Loyer validé'); load() }
   }
   async function togglePaye(c) {
     if (locked.has(c.mois)) { setErr('Ce mois est verrouillé.'); return }
@@ -887,19 +928,19 @@ export default function Finance() {
         </AlertBanner>
       )}
 
-      {/* Le loyer peut exister par 3 chemins distincts pour la même réalité : dépense du jour
-          (catégorie LOYER), charge fixe mensuelle (saisie manuelle), ou calcul automatique
-          (station sous contrat, migration_v194). Si au moins 2 des 3 existent le même mois,
-          c'est très probablement un double comptage plutôt que deux/trois loyers réels —
+      {/* Le loyer peut exister par 2 chemins distincts pour la même réalité : dépense du jour
+          (catégorie LOYER) ou charge fixe mensuelle (saisie manuelle). Si les deux existent le
+          même mois, c'est très probablement un double comptage plutôt que deux loyers réels —
           signalé par l'utilisateur, pas bloqué, juste un avertissement pour vérifier lequel
-          des montants est le bon avant de clôturer le mois. */}
-      {mois && (() => {
+          des montants est le bon avant de clôturer le mois. Sans objet pour une station sous
+          contrat de loyer : là, le calcul automatique + la validation par le supérieur
+          (bandeau "Loyer à valider" dans l'onglet Charges) remplacent ce mécanisme. */}
+      {mois && !loyerSousContrat && (() => {
         const loyerDepense = N(autoCharges.LOYER)
         const loyerFixeManuel = chP.filter(c => c.categorie === 'LOYER').reduce((s, c) => s + N(c.montant), 0)
         const sources = [
           loyerDepense > 0 && `dépenses du jour : ${fcfa(loyerDepense)}`,
           loyerFixeManuel > 0 && `charges fixes (saisie manuelle) : ${fcfa(loyerFixeManuel)}`,
-          loyerAuto > 0 && `calcul automatique (station sous contrat) : ${fcfa(loyerAuto)}`,
         ].filter(Boolean)
         if (sources.length < 2) return null
         return (
@@ -1150,6 +1191,23 @@ export default function Finance() {
       </>}
 
       {tab === 'charges' && <>
+      {can('manage_finance') && loyerSousContrat && mois && loyerFixeManuelMois === 0 && (
+        <AlertBanner tone="warn" title="Loyer à valider">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+            <span>
+              {N(autoCharges.LOYER) > 0
+                ? <>Le gérant a déclaré {fcfa(N(autoCharges.LOYER))} de loyer ce mois-ci (estimation calculée : {fcfa(loyerAuto)}). Reprenez ce montant ou corrigez-le, puis validez — le résultat utilise l'estimation calculée tant que rien n'est validé.</>
+                : <>Aucun loyer déclaré par le gérant ce mois-ci. Le résultat utilise l'estimation calculée ({fcfa(loyerAuto)}) — validez ce montant ou un autre dès que le loyer réel est connu.</>}
+            </span>
+            <div style={{ display: 'flex', gap: 'var(--sp-3)', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <Field label="Montant à valider (F)" style={{ flex: '1 1 180px' }}>
+                <Input type="number" numeric value={loyerValideInput} onChange={e => setLoyerValideInput(e.target.value)} placeholder={String(Math.round(N(autoCharges.LOYER) || loyerAuto))} />
+              </Field>
+              <Button tone="primary" onClick={validerLoyer}>Valider le loyer</Button>
+            </div>
+          </div>
+        </AlertBanner>
+      )}
       <Panel title="Charges fixes" meta={mois || undefined} flush
         actions={chP.length > 0 && <Button size="sm" onClick={exportChargesFixes}>Exporter (CSV)</Button>}>
         <div style={{ padding: 'var(--gutter-panel)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
