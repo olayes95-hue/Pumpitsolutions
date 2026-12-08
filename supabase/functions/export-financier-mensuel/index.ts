@@ -93,7 +93,12 @@ async function calculerStation(stationId: number, organisationId: number, period
   // Correctif : toutes les catégories de dépenses comptent — ne filtrait auparavant que
   // SBEE/CARBURANT, laissant SONEB/SUPERETTE/AUTRE (ex. le loyer) invisibles de l'export
   // envoyé aux directeurs, quel que soit le moyen de paiement (bons ou espèces).
-  const totAuto = (exp.data || []).reduce((s, e) => s + N(e.montant), 0)
+  // SUPERETTE exclue à nouveau ensuite (comme le mono-station Finance.jsx) : la commission
+  // supérette est un pourcentage des ventes, pas une marge nette — compter aussi le coût
+  // réel des achats double-déduisait le coût d'achat, plombant artificiellement le résultat
+  // (vérifié avec l'utilisateur sur un vrai cas : -448 921 F sur la seule activité supérette
+  // un mois donné). Même traitement que le carburant, jamais compté ici non plus.
+  const totAuto = (exp.data || []).filter(e => e.categorie !== 'SUPERETTE').reduce((s, e) => s + N(e.montant), 0)
   const perteMontant = (pe.data || []).reduce((s, r) => s + N(r.perte_montant), 0)
   const rembClients = (crm.data || []).reduce((s, r) => s + N(r.montant), 0)
   const produits = commCarb + commGazLub + commSuperette + autresProduits
