@@ -19,8 +19,13 @@ const vide = (s) => { const t = String(s ?? '').trim(); return t === '' ? null :
 // jamais la TVA/l'essai/le préfixe de facture — voir partenaire_modifier_prix/
 // partenaire_modifier_pays, qui n'écrivent que ces colonnes précises.
 export default function MonPays() {
-  const { agentPays } = useAuth()
-  const [paysCode, setPaysCode] = useState(agentPays[0]?.code || '')
+  const { agentPays, agentCan } = useAuth()
+  const [paysTous, setPaysTous] = useState([])
+  // PumpIT (permission 'pays') n'a pas de ligne agent_pays — il voit tous les pays actifs
+  // plutôt que seulement « ses » pays, pour pouvoir régler les prix d'un pays avant ou
+  // sans partenaire rattaché.
+  const paysSelectionnables = agentPays.length ? agentPays : (agentCan('pays') ? paysTous : [])
+  const [paysCode, setPaysCode] = useState('')
   const [offres, setOffres] = useState([])
   const [pays, setPays] = useState(null)
   const [vc, setVc] = useState(null)
@@ -31,7 +36,11 @@ export default function MonPays() {
   const fail = (e) => { setMsg(''); setErr(e?.message || String(e)) }
   const ok = (m) => { setErr(''); setMsg(m) }
 
-  useEffect(() => { if (!paysCode && agentPays[0]) setPaysCode(agentPays[0].code) }, [agentPays])
+  useEffect(() => {
+    if (agentPays.length || !agentCan('pays')) return
+    supabase.from('pays').select('code, nom, devise_symbole').eq('statut', 'actif').order('nom').then(({ data }) => setPaysTous(data || []))
+  }, [agentPays, agentCan])
+  useEffect(() => { if (!paysCode && paysSelectionnables[0]) setPaysCode(paysSelectionnables[0].code) }, [paysSelectionnables])
 
   async function load() {
     if (!paysCode) return
@@ -77,16 +86,16 @@ export default function MonPays() {
     ok(message); load()
   }
 
-  if (!agentPays.length) return <PanelEmpty icon="map-pin" label="Aucun pays ne vous est encore rattaché." />
+  if (!paysSelectionnables.length) return <PanelEmpty icon="map-pin" label="Aucun pays ne vous est encore rattaché." />
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-5)' }}>
       {!fiche && err && <AlertBanner tone="alarm" title="Action impossible" onDismiss={() => setErr('')}>{err}</AlertBanner>}
       {msg && <AlertBanner tone="ok" title="Enregistré" onDismiss={() => setMsg('')}>{msg}</AlertBanner>}
 
-      {agentPays.length > 1 && (
+      {paysSelectionnables.length > 1 && (
         <Field label="Pays" style={{ maxWidth: 260 }}>
-          <Select value={paysCode} options={agentPays.map(p => ({ value: p.code, label: p.nom }))} onChange={e => setPaysCode(e.target.value)} />
+          <Select value={paysCode} options={paysSelectionnables.map(p => ({ value: p.code, label: p.nom }))} onChange={e => setPaysCode(e.target.value)} />
         </Field>
       )}
 
