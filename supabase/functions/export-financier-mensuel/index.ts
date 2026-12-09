@@ -35,7 +35,21 @@ const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods
 const json = (o: unknown, status = 200) =>
   new Response(JSON.stringify(o), { status, headers: { ...CORS, "content-type": "application/json" } })
 const N = (v: unknown) => (v ? Number(v) : 0)
-const fcfa = (v: number) => Math.round(v).toLocaleString("fr-FR") + " F"
+// Devise résolue par organisation (pays.devise_symbole via organisations.pays_code, repli
+// "F" si l'organisation n'a pas encore de pays_code — Lot 2 multi-pays) — plus de "F" fixe.
+const fcfa = (devise: string) => (v: number) => Math.round(v).toLocaleString("fr-FR") + " " + devise
+
+async function deviseDeOrganisation(organisationId: number, cache: Map<number, string>): Promise<string> {
+  if (cache.has(organisationId)) return cache.get(organisationId)!
+  const { data: o } = await sb.from("organisations").select("pays_code, devise_symbole").eq("id", organisationId).maybeSingle()
+  let devise = o?.devise_symbole || "F"
+  if (o?.pays_code) {
+    const { data: p } = await sb.from("pays").select("devise_symbole").eq("code", o.pays_code).maybeSingle()
+    if (p?.devise_symbole) devise = p.devise_symbole
+  }
+  cache.set(organisationId, devise)
+  return devise
+}
 
 const REVENU_CAT = "AUTRES_PRODUITS"
 const CAT_IMPOT_RESULTAT = "IMPOT_RESULTAT"
@@ -107,7 +121,8 @@ async function calculerStation(stationId: number, organisationId: number, period
   return { station_id: stationId, nom: st.data?.nom || `Station ${stationId}`, commCarb, commGazLub, commSuperette, autresProduits, totAuto, totManuel, perteMontant, rembClients, produits, totCharges, resultat: produits - totCharges }
 }
 
-function construireEmail(periode: string, lignes: LigneStation[]) {
+function construireEmail(periode: string, lignes: LigneStation[], devise: string) {
+  const fmt = fcfa(devise)
   const [an, m] = periode.split("-")
   const moisLabel = new Date(Number(an), Number(m) - 1, 1).toLocaleDateString("fr-FR", { month: "long", year: "numeric" })
   const total = lignes.reduce((acc, l) => ({ produits: acc.produits + l.produits, totCharges: acc.totCharges + l.totCharges, resultat: acc.resultat + l.resultat }), { produits: 0, totCharges: 0, resultat: 0 })
@@ -115,16 +130,16 @@ function construireEmail(periode: string, lignes: LigneStation[]) {
   const tableau = lignes.map(l => `
     <tr>
       <td style="padding:6px 10px;border-bottom:1px solid #DCE5E0">${l.nom}</td>
-      <td style="padding:6px 10px;border-bottom:1px solid #DCE5E0;text-align:right">${fcfa(l.produits)}</td>
-      <td style="padding:6px 10px;border-bottom:1px solid #DCE5E0;text-align:right">${fcfa(l.totCharges)}</td>
-      <td style="padding:6px 10px;border-bottom:1px solid #DCE5E0;text-align:right;font-weight:700;color:${l.resultat < 0 ? "#B3261E" : "#0B1F17"}">${fcfa(l.resultat)}</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #DCE5E0;text-align:right">${fmt(l.produits)}</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #DCE5E0;text-align:right">${fmt(l.totCharges)}</td>
+      <td style="padding:6px 10px;border-bottom:1px solid #DCE5E0;text-align:right;font-weight:700;color:${l.resultat < 0 ? "#B3261E" : "#0B1F17"}">${fmt(l.resultat)}</td>
     </tr>`).join("")
   const ligneTotal = lignes.length > 1 ? `
     <tr>
       <td style="padding:8px 10px;font-weight:700">Total</td>
-      <td style="padding:8px 10px;text-align:right;font-weight:700">${fcfa(total.produits)}</td>
-      <td style="padding:8px 10px;text-align:right;font-weight:700">${fcfa(total.totCharges)}</td>
-      <td style="padding:8px 10px;text-align:right;font-weight:700;color:${total.resultat < 0 ? "#B3261E" : "#0B1F17"}">${fcfa(total.resultat)}</td>
+      <td style="padding:8px 10px;text-align:right;font-weight:700">${fmt(total.produits)}</td>
+      <td style="padding:8px 10px;text-align:right;font-weight:700">${fmt(total.totCharges)}</td>
+      <td style="padding:8px 10px;text-align:right;font-weight:700;color:${total.resultat < 0 ? "#B3261E" : "#0B1F17"}">${fmt(total.resultat)}</td>
     </tr>` : ""
 
   const corps = `
@@ -202,6 +217,7 @@ Deno.serve(async (req) => {
     }
 
     const settingsCache = new Map<number, any>()
+    const deviseCache = new Map<number, string>()
     const resultats: Record<string, string> = {}
     for (const [profileId, d] of parDirecteur) {
       if (!force) {
@@ -210,7 +226,9 @@ Deno.serve(async (req) => {
       }
       try {
         const lignes = await Promise.all(d.stations.map(s => calculerStation(s.station_id, s.organisation_id, periode, settingsCache)))
-        const { sujet, html, csv } = construireEmail(periode, lignes)
+        // Un directeur a ses stations dans UNE organisation — la devise de la première suffit.
+        const devise = await deviseDeOrganisation(d.stations[0].organisation_id, deviseCache)
+        const { sujet, html, csv } = construireEmail(periode, lignes, devise)
         const { ok, body: brevoBody } = await envoyerEmail(d.email, sujet, html, csv, periode)
         await sb.from("export_financier_envois").upsert({
           type: "mensuel", periode, profile_id: profileId, statut: ok ? "envoye" : "echec",

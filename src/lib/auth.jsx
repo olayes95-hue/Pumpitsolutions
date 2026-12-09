@@ -5,6 +5,9 @@ import { today, setDeviseSymbole } from './format'
 
 const AuthCtx = createContext(null)
 export const useAuth = () => useContext(AuthCtx)
+// Référentiel pays (Lot 1 multi-pays) de l'organisation du compte connecté — null si pas
+// encore rattachée ou pas encore chargée. Repli à la charge de chaque consommateur.
+export const usePays = () => useContext(AuthCtx).pays
 
 const SIGNIN_KEY = 'station_signin_at'
 const DECONNEXION_DEFAUT_HEURES = 24
@@ -15,6 +18,7 @@ export function AuthProvider({ children }) {
   const [permissions, setPermissions] = useState(new Set())
   const [roleLabel, setRoleLabel] = useState('')
   const [organisation, setOrganisation] = useState(null)
+  const [pays, setPays] = useState(null)   // ligne `pays` (référentiel, Lot 1 multi-pays) de l'organisation du compte
   const [organisationReady, setOrganisationReady] = useState(false)
   const [orgVersion, setOrgVersion] = useState(0)
   const [formules, setFormules] = useState([])
@@ -127,7 +131,7 @@ export function AuthProvider({ children }) {
   // Organisation (client) du compte. Le cloisonnement est fait par la base (RLS) :
   // cette lecture ne sert qu'à l'affichage (nom du client, code d'invitation).
   useEffect(() => {
-    if (!profile?.organisation_id) { setOrganisation(null); setOrganisationReady(true); setDeviseSymbole('F'); return }
+    if (!profile?.organisation_id) { setOrganisation(null); setPays(null); setOrganisationReady(true); setDeviseSymbole('F'); return }
     setOrganisationReady(false)
     // L'offre et les réglages d'essai sont chargés en même temps : sans eux, on ne sait pas
     // quelles fonctions afficher ni si l'accès est ouvert.
@@ -139,6 +143,10 @@ export function AuthProvider({ children }) {
       setOrganisation(o.data || null); setFormules(f.data || []); setReglagesPlateforme(r.data || null)
       setDeviseSymbole(o.data?.devise_symbole)
       setOrganisationReady(true)
+      // pays_code peut être absent (compte pas encore rattaché) — pays reste null, tout
+      // consommateur retombe sur son propre repli (ex. 'ANM' en dur), comme avant ce lot.
+      if (o.data?.pays_code) supabase.from('pays').select('*').eq('code', o.data.pays_code).maybeSingle().then(({ data }) => setPays(data || null))
+      else setPays(null)
     })
   }, [profile?.organisation_id, orgVersion])
 
@@ -191,6 +199,7 @@ export function AuthProvider({ children }) {
     profileLoading,
     role: profile?.role,
     roleLabel,
+    pays,
     isAdmin: profile?.role === 'admin',
     isPompiste: profile?.role === 'pompiste',
     isVendeuse: profile?.role === 'vendeuse',
