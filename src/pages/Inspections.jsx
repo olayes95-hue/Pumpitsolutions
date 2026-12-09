@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase, BORDEREAUX_BUCKET } from '../lib/supabase'
 import { PhotoImage } from '../lib/photos.jsx'
-import { useAuth } from '../lib/auth.jsx'
+import { useAuth, usePays } from '../lib/auth.jsx'
 import { useStation } from '../lib/station.jsx'
 import { frDate, today } from '../lib/format'
 import { uploadEvidence } from '../lib/image'
@@ -28,7 +28,6 @@ const CONFORME_OPTIONS = [
   { value: 'oui', label: 'Oui' },
   { value: 'non', label: 'Non' },
 ]
-const ORGANISME_OPTIONS = ['ANM', 'Bénin Pétro', 'Autre']
 
 function FormSection({ title, children, style }) {
   return (
@@ -41,9 +40,12 @@ function FormSection({ title, children, style }) {
 
 export default function Inspections() {
   const { session, isAdmin } = useAuth()
+  const pays = usePays()
+  const organismeControle = pays?.organisme_controle || 'ANM'
+  const organismeOptions = [organismeControle, 'Bénin Pétro', 'Autre'].filter((v, i, a) => a.indexOf(v) === i)
   const { stationId, current } = useStation()
   const [list, setList] = useState([])
-  const [f, setF] = useState(blank())
+  const [f, setF] = useState(blank(organismeControle))
   const [organismeAutre, setOrganismeAutre] = useState('')
   const [pompesSel, setPompesSel] = useState({})   // { 'E1': { prelevement_litres, retour_cuve_litres, index_avant, index_apres }, ... }
   const [fichePhotoPath, setFichePhotoPath] = useState(null)
@@ -124,7 +126,7 @@ export default function Inspections() {
         heure_arrivee: f.heure_arrivee || null, heure_depart: f.heure_depart || null,
         fiche_photo_path, created_by: session.user.id })
       if (error) throw error
-      setF(blank()); setOrganismeAutre(''); setPompesSel({}); setFichePhotoPath(null)
+      setF(blank(organismeControle)); setOrganismeAutre(''); setPompesSel({}); setFichePhotoPath(null)
       setFormOpen(false)
       setMsg('Contrôle enregistré'); setTimeout(() => setMsg(''), 2500); load()
     } catch (e) { setErr(e.message) } finally { setBusy(false) }
@@ -174,7 +176,7 @@ export default function Inspections() {
       {formOpen && (
       <Panel title="Enregistrer un contrôle / une intervention" actions={<Button tone="outline" onClick={() => setFormOpen(false)}>Annuler</Button>}>
         <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
-          Contrôle inopiné (ANM, Bénin Pétro…) ou intervention d'un agent dépanneur — prélèvement, retour en cuve, motif, pièces, observations, photo de la fiche.
+          Contrôle inopiné ({organismeControle}, Bénin Pétro…) ou intervention d'un agent dépanneur — prélèvement, retour en cuve, motif, pièces, observations, photo de la fiche.
         </p>
         <form onSubmit={add} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
           <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap' }}>
@@ -183,7 +185,7 @@ export default function Inspections() {
             </Field>
             <Field label="Organisme / intervenant" style={{ flex: '1 1 180px' }}>
               <Select value={f.organisme} onChange={e => setF({ ...f, organisme: e.target.value })}
-                options={ORGANISME_OPTIONS.map(o => ({ value: o, label: o }))} style={{ width: '100%' }} />
+                options={organismeOptions.map(o => ({ value: o, label: o }))} style={{ width: '100%' }} />
             </Field>
             {f.organisme === 'Autre' && (
               <Field label="Précise lequel" style={{ flex: '1 1 180px' }}>
@@ -358,9 +360,9 @@ export default function Inspections() {
     </div>
   )
 }
-function blank() {
+function blank(organismeParDefaut) {
   return {
-    date_controle: today(), organisme: 'ANM', motif: '',
+    date_controle: today(), organisme: organismeParDefaut || 'ANM', motif: '',
     prelevement_litres: '', retour_cuve_litres: '', conforme: '',
     pieces_a_remplacer: '', observations: '', actions_direction: '', a_adresser_direction: false,
     agent_nom: '', agent_contact: '', heure_arrivee: '', heure_depart: '',

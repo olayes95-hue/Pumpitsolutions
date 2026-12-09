@@ -1,22 +1,25 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useStation } from '../lib/station.jsx'
+import { usePays } from '../lib/auth.jsx'
 import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
 import { Select } from '../ds/pumpit/components/forms/Select.jsx'
 import { Badge } from '../ds/pumpit/components/core/Badge.jsx'
 import { DataTable } from '../ds/pumpit/components/data/DataTable.jsx'
 import { Pagination } from '../ds/pumpit/components/data/Pagination.jsx'
 
-const TABLE_LABELS = {
+// inspections : libellé dépend de l'organisme de contrôle du pays — voir tableLabels() plus bas.
+const TABLE_LABELS_BASE = {
   daily_reports: 'Point journalier', deposits: 'Versement', expenses: 'Dépense',
-  deliveries: 'Achat', fuel_orders: 'Commande', inspections: 'Contrôle ANM',
+  deliveries: 'Achat', fuel_orders: 'Commande',
 }
+const tableLabels = (organismeControle) => ({ ...TABLE_LABELS_BASE, inspections: `Contrôle ${organismeControle || 'ANM'}` })
 const ACTION_LABELS = { INSERT: { l: 'Création', tone: 'ok' }, UPDATE: { l: 'Modification', tone: 'warn' }, DELETE: { l: 'Suppression', tone: 'alarm' } }
 // champs à surveiller pour le diff lisible
 const PUMP_FIELDS = Array.from({ length: 10 }, (_, i) => i + 1).flatMap(n => [`e${n}_m`, `g${n}_m`, `e${n}`, `g${n}`]) // jusqu'à 10 machines par station (stations.nombre_machines)
 const WATCH = ['ess_litres','gas_litres','ess_bon','ess_espece','gas_bon','gas_espece','montant','quantite_commandee','cuve_avant','cuve_apres','statut', ...PUMP_FIELDS, 'ess_stock','gas_stock']
 
-const TABLE_OPTIONS = [{ value: 'all', label: 'Toutes les données' }, ...Object.entries(TABLE_LABELS).map(([value, label]) => ({ value, label }))]
+const tableOptions = (labels) => [{ value: 'all', label: 'Toutes les données' }, ...Object.entries(labels).map(([value, label]) => ({ value, label }))]
 const ACTION_OPTIONS = [
   { value: 'all', label: 'Toutes les actions' },
   { value: 'INSERT', label: 'Créations' },
@@ -26,6 +29,8 @@ const ACTION_OPTIONS = [
 
 export default function AuditLog() {
   const { stationId } = useStation()
+  const pays = usePays()
+  const labels = tableLabels(pays?.organisme_controle)
   const [rows, setRows] = useState([])
   const [table, setTable] = useState('all')
   const [action, setAction] = useState('all')
@@ -47,7 +52,7 @@ export default function AuditLog() {
   const columns = [
     { key: 'changed_at', header: 'Quand', render: r => fmt(r.changed_at) },
     { key: 'changed_by_email', header: 'Qui', muted: true, render: r => r.changed_by_email || '—' },
-    { key: 'table_name', header: 'Donnée', render: r => TABLE_LABELS[r.table_name] || r.table_name },
+    { key: 'table_name', header: 'Donnée', render: r => labels[r.table_name] || r.table_name },
     { key: 'action', header: 'Action', render: r => {
       const a = ACTION_LABELS[r.action] || { l: r.action, tone: 'idle' }
       return <Badge tone={a.tone}>{a.l}</Badge>
@@ -61,7 +66,7 @@ export default function AuditLog() {
       meta={`${shown.length} événement(s)`}
       flush
       actions={<>
-        <Select value={table} onChange={e => setTable(e.target.value)} options={TABLE_OPTIONS} size="sm" />
+        <Select value={table} onChange={e => setTable(e.target.value)} options={tableOptions(labels)} size="sm" />
         <Select value={action} onChange={e => setAction(e.target.value)} options={ACTION_OPTIONS} size="sm" />
       </>}
     >
