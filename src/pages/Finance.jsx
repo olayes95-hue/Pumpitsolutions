@@ -3,6 +3,7 @@ import { supabase, BORDEREAUX_BUCKET } from '../lib/supabase'
 import { PhotoLink } from '../lib/photos.jsx'
 import { useAuth } from '../lib/auth.jsx'
 import { useStation } from '../lib/station.jsx'
+import { useSeuilRentabilite } from '../lib/seuilRentabilite.js'
 import { fcfa, frDate, today, lastDayOfMonth } from '../lib/format'
 import { uploadEvidence } from '../lib/image'
 import { exportRowsToCsv } from '../lib/csv'
@@ -486,41 +487,14 @@ export default function Finance() {
   // mix bon/espèces de la station que la marge espèces seule.
   const litresActuels = sum('litres_carburant')
   const margeEffective = litresActuels > 0 ? commCarb / litresActuels : N(settings.marge_unitaire)
-  const litresSeuilRentabilite = margeEffective > 0
-    ? Math.max(0, (totCharges - commGazLub - commSuperette - autresProduits) / margeEffective)
-    : null
-
-  // Moyenne du seuil de rentabilité sur les 3 derniers mois CLOS (signalé par l'utilisateur :
-  // le seuil "live" ci-dessus n'est pas parlant en cours de mois — certaines charges tombent
-  // au fur et à mesure, donc le seuil calculé sur un mois partiel bouge sans rien représenter
-  // de stable). Rejoue la même formule que ci-dessus, pour un mois donné quelconque — toujours
-  // par rapport à AUJOURD'HUI, indépendamment de l'onglet mois/année actuellement affiché.
-  function calculerSeuilMois(moisStr) {
-    const estMois = (m) => m === moisStr
-    const Vm = ventes.filter(v => estMois(v.mois))
-    const sumM = (k) => Vm.reduce((s, v) => s + N(v[k]), 0)
-    const litresM = sumM('litres_carburant')
-    const commCarbM = sumM('commission_carburant')
-    const CRm = commissionReelle.filter(c => estMois(c.mois))
-    const commGazLubM = CRm.reduce((s, c) => s + N(c.commission_gaz) + N(c.commission_lubrifiant) + N(c.commission_gaz_promo), 0)
-    const commSuperetteM = settings.superette_commission_reelle ? supCommReelle(estMois) : sumM('ventes_superette') * N(settings.taux_superette) / 100
-    const chM = charges.filter(c => c.mois === moisStr)
-    const autresProduitsM = chM.filter(c => c.categorie === REVENU_CAT).reduce((s, c) => s + N(c.montant), 0)
-    const autoChargesM = autoChargesFor(estMois)
-    const totAutoM = Object.entries(autoChargesM).filter(([cat]) => cat !== 'SUPERETTE' && !(cat === 'LOYER' && loyerSousContrat)).reduce((s, [, v]) => s + v, 0)
-    const totManuelM = chM.filter(c => c.categorie !== REVENU_CAT && c.categorie !== CAT_IMPOT_RESULTAT && !(c.categorie === 'LOYER' && loyerSousContrat)).reduce((s, c) => s + N(c.montant), 0)
-    const perteMontantM = pertes.filter(p => p.mois === moisStr).reduce((s, p) => s + N(p.perte_montant), 0)
-    const rembClientsM = rembClientsFor(estMois)
-    const loyerFixeManuelM = chM.filter(c => c.categorie === 'LOYER').reduce((s, c) => s + N(c.montant), 0)
-    const loyerAutoM = loyerMensuel.filter(r => r.mois === moisStr).reduce((s, r) => s + N(r.loyer_total), 0)
-    const loyerRetenuM = loyerSousContrat ? (loyerFixeManuelM > 0 ? loyerFixeManuelM : loyerAutoM) : 0
-    const totChargesM = totAutoM + totManuelM + perteMontantM - rembClientsM + loyerRetenuM
-    const margeEffectiveM = litresM > 0 ? commCarbM / litresM : N(settings.marge_unitaire)
-    return margeEffectiveM > 0 ? Math.max(0, (totChargesM - commGazLubM - commSuperetteM - autresProduitsM) / margeEffectiveM) : null
-  }
-  const moisClosRecents = [1, 2, 3].map(n => { const d = new Date(); d.setMonth(d.getMonth() - n); return d.toISOString().slice(0, 7) })
-  const seuilsMoisClos = moisClosRecents.map(calculerSeuilMois).filter(v => v != null)
-  const seuilRentabiliteMoyen = seuilsMoisClos.length ? seuilsMoisClos.reduce((s, v) => s + v, 0) / seuilsMoisClos.length : null
+  // Seuil de rentabilité (en direct, pour le mois sélectionné) et sa moyenne sur les 3 derniers
+  // mois clos : portés en SQL (fonction seuil_rentabilite_mois, migration_v199) — source unique
+  // partagée avec la Prévision de commande, plutôt que cette formule dupliquée en JS ici (le
+  // pattern de bug le plus coûteux de cette session : une même formule copiée dans plusieurs
+  // fichiers, désynchronisée). Uniquement disponible pour un MOIS précis (pas une année
+  // entière, où litresActuels/totCharges agrègent déjà 12 mois dont les seuils individuels ne
+  // s'additionnent pas de façon significative) — absent du KPI en vue annuelle.
+  const { litresSeuilRentabilite, seuilRentabiliteMoyen, seuilsMoisClosCount } = useSeuilRentabilite(stationId, mois)
 
   // Comparaison à la période précédente (mois précédent si un mois précis est sélectionné,
   // sinon année précédente) — repère les anomalies comme le ferait un comptable.
@@ -1030,7 +1004,7 @@ export default function Finance() {
         )}
         {seuilRentabiliteMoyen != null && (
           <Kpi label="Seuil de rentabilité moyen" value={Math.round(seuilRentabiliteMoyen).toLocaleString('fr-FR')} unit="L"
-            sub={`moyenne des ${seuilsMoisClos.length} derniers mois clos — référence stable, pas le calcul "en direct" ci-dessus`} />
+            sub={`moyenne des ${seuilsMoisClosCount} derniers mois clos — référence stable, pas le calcul "en direct" ci-dessus`} />
         )}
         {sum('recettes_mobile_money') > 0 && (
           <Kpi label="Mobile money" value={fcfa(sum('recettes_mobile_money'))} sub="hors espèces — circuit de dépôt séparé" />

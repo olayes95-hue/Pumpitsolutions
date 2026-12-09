@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useOffre } from '../lib/offre.jsx'
 import { useStation } from '../lib/station.jsx'
+import { useSeuilRentabilite } from '../lib/seuilRentabilite.js'
 import { fcfa, frDate } from '../lib/format'
 import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
 import { Badge } from '../ds/pumpit/components/core/Badge.jsx'
@@ -25,6 +26,9 @@ export default function Prevision() {
   const [soldeBancaire, setSoldeBancaire] = useState(0)
   const [bonsRestant, setBonsRestant] = useState(0)
   const [reorderProduit, setReorderProduit] = useState([])
+  const [litresVendusMoisEnCours, setLitresVendusMoisEnCours] = useState(null)
+  const moisEnCours = new Date().toISOString().slice(0, 7)
+  const { seuilRentabiliteMoyen, seuilsMoisClosCount } = useSeuilRentabilite(stationId, null)
 
   const TABS = [
     activite('carburant') && { value: 'carburant', label: 'Carburant' },
@@ -36,7 +40,7 @@ export default function Prevision() {
   useEffect(() => {
     if (!stationId) return
     ;(async () => {
-      const [ro, fo, orc, st, cb, ls, rp] = await Promise.all([
+      const [ro, fo, orc, st, cb, ls, rp, vm] = await Promise.all([
         supabase.from('v_reorder').select('*').eq('station_id', stationId),
         // Commandes en cours, toutes catégories (ni reçues ni refusées) — pour ne pas suggérer
         // de recommander ce qui est déjà en route (voir enCoursRestant plus bas).
@@ -48,6 +52,7 @@ export default function Prevision() {
         supabase.from('v_compte_bancaire').select('solde_actuel').eq('station_id', stationId).maybeSingle(),
         supabase.from('v_latest_stock').select('bons_restant').eq('station_id', stationId).maybeSingle(),
         supabase.from('v_reorder_produit').select('*').eq('station_id', stationId),
+        supabase.from('v_ventes_mensuelles').select('litres_carburant').eq('station_id', stationId).eq('mois', moisEnCours).maybeSingle(),
       ])
       setReorderCarburant(ro.data || [])
       const idsEnCours = new Set((fo.data || []).map(o => o.id))
@@ -61,6 +66,7 @@ export default function Prevision() {
       setSoldeBancaire(N(cb.data?.solde_actuel))
       setBonsRestant(N(ls.data?.bons_restant))
       setReorderProduit(rp.data || [])
+      setLitresVendusMoisEnCours(N(vm.data?.litres_carburant))
     })()
   }, [stationId])
 
@@ -143,6 +149,20 @@ export default function Prevision() {
         <AlertBanner tone="warn" title="Alerte prévisionnelle — financement insuffisant">
           Pour commander ce qu'il faut maintenant, tous pôles confondus (≈ {Math.round(coutBesoinTotal).toLocaleString('fr-FR')} F), les bons restants et le solde bancaire suivi ne couvrent que {Math.round(financementDisponible).toLocaleString('fr-FR')} F.
           Il manque <b>{manqueFinancement.toLocaleString('fr-FR')} F</b> — pensez à verser ce montant en banque avant de passer commande.
+        </AlertBanner>
+      )}
+
+      {/* Repère financier, purement informatif — ne change aucune quantité recommandée
+          ci-dessous (toujours dictée par le stock/la capacité/le financement). Le seuil de
+          rentabilité "en direct" du Point financier n'est pas utilisé ici : en cours de mois,
+          certaines charges tombent au fur et à mesure et le rendent peu lisible — la moyenne
+          des 3 derniers mois clos donne une référence stable. */}
+      {seuilRentabiliteMoyen != null && litresVendusMoisEnCours != null && (
+        <AlertBanner tone={litresVendusMoisEnCours >= seuilRentabiliteMoyen ? 'ok' : 'info'} title="Repère financier du mois">
+          {Math.round(litresVendusMoisEnCours).toLocaleString('fr-FR')} L de carburant vendus ce mois-ci, contre un seuil de rentabilité moyen de {Math.round(seuilRentabiliteMoyen).toLocaleString('fr-FR')} L/mois
+          (moyenne des {seuilsMoisClosCount} derniers mois clos) — {litresVendusMoisEnCours >= seuilRentabiliteMoyen
+            ? 'déjà au-dessus du rythme habituel.'
+            : `encore ${Math.round(seuilRentabiliteMoyen - litresVendusMoisEnCours).toLocaleString('fr-FR')} L en dessous, à ce stade du mois.`}
         </AlertBanner>
       )}
 
