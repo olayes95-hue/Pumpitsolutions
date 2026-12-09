@@ -29,8 +29,10 @@ export default function Agents() {
   const [roles, setRoles] = useState([])
   const [matrice, setMatrice] = useState({})   // role_key -> Set des permissions cochées (brouillon)
   const [modifie, setModifie] = useState(false)
-  const [f, setF] = useState({ email: '', role: 'support' })
-  const [nf, setNf] = useState({ email: '', role: 'support' })
+  const [f, setF] = useState({ email: '', role: 'support', pays: [] })
+  const [nf, setNf] = useState({ email: '', role: 'support', pays: [] })
+  const [paysActifs, setPaysActifs] = useState([])
+  const [agentPaysMap, setAgentPaysMap] = useState({})   // agent_id -> [pays_code] (table agent_pays, Lot 4/5)
   const [lienInvite, setLienInvite] = useState('')
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
@@ -45,16 +47,20 @@ export default function Agents() {
   const fail = (e) => { setMsg(''); setErr(e?.message || String(e)) }
 
   async function load() {
-    const [a, r, sc] = await Promise.all([
+    const [a, r, sc, pa, ap] = await Promise.all([
       supabase.rpc('bo_agents'),
       supabase.from('plateforme_roles').select('*').order('ordre'),
       supabase.from('v_solde_commission_agent').select('*'),
+      supabase.from('pays').select('code, nom').eq('statut', 'actif').order('nom'),
+      supabase.from('agent_pays').select('agent_id, pays_code'),
     ])
     if (a.error) fail(a.error)
     setAgents(a.data || []); setRoles(r.data || [])
     setMatrice(Object.fromEntries((r.data || []).map(x => [x.key, new Set(x.permissions || [])])))
     setModifie(false)
     const sm = {}; for (const x of (sc.data || [])) sm[x.agent_id] = x; setSoldes(sm)
+    setPaysActifs(pa.data || [])
+    const apm = {}; for (const x of (ap.data || [])) (apm[x.agent_id] ||= []).push(x.pays_code); setAgentPaysMap(apm)
   }
   useEffect(() => { load() }, [])
 
@@ -64,6 +70,7 @@ export default function Agents() {
       salaire_mensuel: a.salaire_mensuel ?? '', commission_type: a.commission_type || 'aucune', commission_taux: a.commission_taux ?? '',
       contrat_type: a.contrat_type || '', contrat_fin: a.contrat_fin || '', cnss_declare: a.cnss_declare == null ? '' : String(a.cnss_declare),
       assurance_maladie_fin: a.assurance_maladie_fin || '', visite_medicale_le: a.visite_medicale_le || '', visite_medicale_mois: a.visite_medicale_mois || 12,
+      pays: agentPaysMap[a.id] || [],
     })
     setRb({ montant: '', periode: '', note: '' })
     Promise.all([
@@ -84,6 +91,11 @@ export default function Agents() {
     const { error } = await supabase.from('profiles').update(patch).eq('id', rhId)
     if (error) { fail(error); return }
     setErr(''); setMsg('Fiche RH enregistrée'); setRhId(null); load()
+  }
+  async function savePays() {
+    if (!rhForm.pays.length) return fail('Choisissez au moins un pays.')
+    await definir(rhAgent.email, rhAgent.plateforme_role, 'Pays mis à jour.', rhForm.pays)
+    setRhId(null)
   }
   async function addVersement(e) {
     e.preventDefault()
@@ -113,9 +125,9 @@ export default function Agents() {
     await load()
   }
 
-  async function definir(email, role, message) {
+  async function definir(email, role, message, paysCodes) {
     setBusy(true)
-    const { error } = await supabase.rpc('agent_definir', { p_email: email, p_role: role })
+    const { error } = await supabase.rpc('agent_definir', { p_email: email, p_role: role, p_pays_codes: paysCodes?.length ? paysCodes : null })
     setBusy(false)
     if (error) return fail(error)
     setErr(''); setMsg(message); load()
@@ -123,14 +135,16 @@ export default function Agents() {
   async function ajouter(e) {
     e.preventDefault()
     if (!f.email.trim()) return fail('Renseignez l\'e-mail du compte.')
-    await definir(f.email.trim(), f.role, 'Agent ajouté. Il accède au back-office à sa prochaine connexion.')
-    setF({ email: '', role: 'support' })
+    if (f.role.startsWith('partenaire_') && !f.pays.length) return fail('Choisissez au moins un pays pour ce rôle partenaire.')
+    await definir(f.email.trim(), f.role, 'Agent ajouté. Il accède au back-office à sa prochaine connexion.', f.pays)
+    setF({ email: '', role: 'support', pays: [] })
   }
   async function creerAgent(e) {
     e.preventDefault()
     if (!nf.email.trim()) return fail('Renseignez l\'e-mail du nouvel agent.')
+    if (nf.role.startsWith('partenaire_') && !nf.pays.length) return fail('Choisissez au moins un pays pour ce rôle partenaire.')
     setBusy(true); setLienInvite('')
-    const { data, error } = await supabase.functions.invoke('admin-create-agent', { body: { email: nf.email.trim(), role: nf.role } })
+    const { data, error } = await supabase.functions.invoke('admin-create-agent', { body: { email: nf.email.trim(), role: nf.role, pays_codes: nf.pays.length ? nf.pays : undefined } })
     setBusy(false)
     if (error || data?.error) return fail(data?.error || await edgeErrorMessage(error))
     setErr(''); setMsg(data.deja_existant
@@ -139,7 +153,7 @@ export default function Agents() {
         : 'Un compte existait déjà avec cet e-mail — rattaché à l\'équipe PumpIT, sans toucher à son mot de passe. S\'il doit le réinitialiser, il utilise "Mot de passe oublié" sur l\'écran de connexion.')
       : 'Compte créé — transmettez le lien ci-dessous au nouvel agent pour qu\'il choisisse son mot de passe.')
     setLienInvite(data.deja_existant ? '' : (data.action_link || ''))
-    setNf({ email: '', role: 'support' })
+    setNf({ email: '', role: 'support', pays: [] })
     load()
   }
 
@@ -150,6 +164,7 @@ export default function Agents() {
     { key: 'plateforme_role', header: 'Rôle', render: a => a.id === session?.user?.id
       ? <Badge tone="accent">{roles.find(r => r.key === a.plateforme_role)?.label || a.plateforme_role}</Badge>
       : <Select size="sm" value={a.plateforme_role} options={optionsRole} disabled={busy} onChange={e => definir(a.email, e.target.value, 'Rôle modifié.')} /> },
+    { key: 'pays', header: 'Pays', render: a => (agentPaysMap[a.id] || []).join(', ') || (a.plateforme_role?.startsWith('partenaire_') ? '— à régler —' : '—') },
     { key: 'solde', header: 'Commission', align: 'right', render: a => N(soldes[a.id]?.solde_du) > 0 ? <Badge tone="warn">{fcfa(soldes[a.id].solde_du)} dû</Badge> : null },
     { key: 'rh', header: '', align: 'right', render: a => <Button size="sm" onClick={() => openRh(a)}>Fiche RH</Button> },
     { key: 'action', header: '', align: 'right', render: a => a.id === session?.user?.id ? null
@@ -172,9 +187,19 @@ export default function Agents() {
         </p>
         <form onSubmit={creerAgent} style={{ display: 'flex', alignItems: 'flex-end', flexWrap: 'wrap', gap: 'var(--sp-4)' }}>
           <Field label="E-mail du nouvel agent" required style={{ flex: '1 1 260px', maxWidth: 380 }}><Input type="email" value={nf.email} onChange={e => setNf({ ...nf, email: e.target.value })} /></Field>
-          <Field label="Rôle"><Select value={nf.role} options={optionsRole} onChange={e => setNf({ ...nf, role: e.target.value })} /></Field>
+          <Field label="Rôle"><Select value={nf.role} options={optionsRole} onChange={e => setNf({ ...nf, role: e.target.value, pays: [] })} /></Field>
           <Button type="submit" tone="primary" disabled={busy}>Créer le compte</Button>
         </form>
+        {nf.role.startsWith('partenaire_') && (
+          <Field label="Pays" required style={{ marginTop: 'var(--sp-4)' }}>
+            <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+              {paysActifs.map(p => (
+                <Checkbox key={p.code} checked={nf.pays.includes(p.code)} label={p.nom}
+                  onChange={() => setNf(s => ({ ...s, pays: s.pays.includes(p.code) ? s.pays.filter(c => c !== p.code) : [...s.pays, p.code] }))} />
+              ))}
+            </div>
+          </Field>
+        )}
         {lienInvite && (
           <div style={{ marginTop: 'var(--sp-4)' }}>
             <Field label="Lien à transmettre au nouvel agent (pour choisir son mot de passe)">
@@ -190,9 +215,19 @@ export default function Agents() {
         </p>
         <form onSubmit={ajouter} style={{ display: 'flex', alignItems: 'flex-end', flexWrap: 'wrap', gap: 'var(--sp-4)' }}>
           <Field label="E-mail du compte" required style={{ flex: '1 1 260px', maxWidth: 380 }}><Input type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} /></Field>
-          <Field label="Rôle"><Select value={f.role} options={optionsRole} onChange={e => setF({ ...f, role: e.target.value })} /></Field>
+          <Field label="Rôle"><Select value={f.role} options={optionsRole} onChange={e => setF({ ...f, role: e.target.value, pays: [] })} /></Field>
           <Button type="submit" tone="primary" disabled={busy}>Rattacher</Button>
         </form>
+        {f.role.startsWith('partenaire_') && (
+          <Field label="Pays" required style={{ marginTop: 'var(--sp-4)' }}>
+            <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+              {paysActifs.map(p => (
+                <Checkbox key={p.code} checked={f.pays.includes(p.code)} label={p.nom}
+                  onChange={() => setF(s => ({ ...s, pays: s.pays.includes(p.code) ? s.pays.filter(c => c !== p.code) : [...s.pays, p.code] }))} />
+              ))}
+            </div>
+          </Field>
+        )}
       </Panel>
 
       <Panel title="Ce que chaque rôle autorise" actions={modifie && <Button size="sm" tone="primary" onClick={enregistrerMatrice}>Enregistrer</Button>}>
@@ -232,6 +267,19 @@ export default function Agents() {
         status={N(soldes[rhId]?.solde_du) > 0 ? 'warn' : 'ok'}
         footer={<Button tone="primary" onClick={saveRh}>Enregistrer</Button>}>
         {rhAgent && <>
+          {rhAgent.plateforme_role?.startsWith('partenaire_') && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', paddingTop: 'var(--sp-3)', paddingBottom: 'var(--sp-4)', borderBottom: '1px solid var(--border-hairline)' }}>
+              <Field label="Pays">
+                <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                  {paysActifs.map(p => (
+                    <Checkbox key={p.code} checked={(rhForm.pays || []).includes(p.code)} label={p.nom}
+                      onChange={() => setRhForm(s => ({ ...s, pays: (s.pays || []).includes(p.code) ? s.pays.filter(c => c !== p.code) : [...(s.pays || []), p.code] }))} />
+                  ))}
+                </div>
+              </Field>
+              <Button size="sm" tone="dark" style={{ alignSelf: 'flex-start' }} onClick={savePays}>Enregistrer les pays</Button>
+            </div>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)', paddingTop: 'var(--sp-3)' }}>
             <Field label="Salaire mensuel (F)"><Input type="number" numeric value={rhForm.salaire_mensuel} onChange={e => setRhForm(p => ({ ...p, salaire_mensuel: e.target.value }))} /></Field>
             <Field label="Type de contrat">

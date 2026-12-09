@@ -20,6 +20,7 @@ const STATUT_LABEL = { actif: 'Actif', en_preparation: 'En préparation', inacti
 export default function Pays() {
   const [liste, setListe] = useState([])
   const [formules, setFormules] = useState([])
+  const [partenaires, setPartenaires] = useState([])
   const [fiche, setFiche] = useState(null)
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
@@ -28,11 +29,12 @@ export default function Pays() {
   const ok = (m) => { setErr(''); setMsg(m) }
 
   async function load() {
-    const [p, f] = await Promise.all([
+    const [p, f, pt] = await Promise.all([
       supabase.from('pays').select('*').order('nom'),
       supabase.from('formules').select('key,label').order('ordre'),
+      supabase.from('profiles').select('id, full_name').eq('plateforme_role', 'partenaire_admin').order('full_name'),
     ])
-    setListe(p.data || []); setFormules(f.data || [])
+    setListe(p.data || []); setFormules(f.data || []); setPartenaires(pt.data || [])
   }
   useEffect(() => { load() }, [])
 
@@ -64,6 +66,7 @@ export default function Pays() {
       frais_mise_en_service: nombre(fiche.frais_mise_en_service) ?? 0,
       redevance_station_mensuelle: nombre(fiche.redevance_station_mensuelle) ?? 0,
       organisme_controle: String(fiche.organisme_controle || '').trim() || null,
+      partenaire_id: fiche.partenaire_id || null,
       support: { telephone: fiche.support_telephone || '', whatsapp: fiche.support_whatsapp || '', email: fiche.support_email || '', horaires: fiche.support_horaires || '' },
       legal: { raison_sociale: fiche.legal_raison_sociale || '', rccm: fiche.legal_rccm || '', ifu: fiche.legal_ifu || '', adresse: fiche.legal_adresse || '', cgu_url: fiche.legal_cgu_url || '' },
       paiement: String(fiche.paiement_texte || '').split(',').map(s => s.trim()).filter(Boolean),
@@ -97,7 +100,7 @@ export default function Pays() {
                 </div>
                 <span style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)' }}>
                   {p.code} · devise {p.devise_symbole} · TVA {p.taux_tva}% · essai {p.essai_jours} j
-                  {!p.partenaire_id && ' · direct PumpIT'}
+                  {' · '}{p.partenaire_id ? (partenaires.find(pt => pt.id === p.partenaire_id)?.full_name || 'partenaire') : 'direct PumpIT'}
                 </span>
                 <Button size="sm" style={{ alignSelf: 'flex-start', marginTop: 'auto' }} onClick={() => ouvrirFiche(p)}>Modifier</Button>
               </div>
@@ -153,6 +156,10 @@ export default function Pays() {
             </div>
             <Field label="Organisme de contrôle" hint="ex : ANM — remplace ce qui est codé en dur aujourd'hui, câblage dans un lot suivant.">
               <Input value={fiche.organisme_controle || ''} onChange={e => setFiche({ ...fiche, organisme_controle: e.target.value })} />
+            </Field>
+            <Field label="Partenaire responsable" hint="Attribuer un partenaire lui donne automatiquement accès à ce pays (agent_pays).">
+              <Select value={fiche.partenaire_id || ''} onChange={e => setFiche({ ...fiche, partenaire_id: e.target.value || null })}
+                options={[{ value: '', label: '— Direct PumpIT —' }, ...partenaires.map(pt => ({ value: pt.id, label: pt.full_name }))]} />
             </Field>
             <Field label="Moyens de paiement acceptés" hint="Séparés par des virgules."><Input value={fiche.paiement_texte || ''} onChange={e => setFiche({ ...fiche, paiement_texte: e.target.value })} placeholder="Mobile Money, espèces, virement" /></Field>
             <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>

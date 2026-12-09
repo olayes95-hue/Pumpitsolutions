@@ -36,7 +36,8 @@ export default function Clients() {
   const [stations, setStations] = useState([])     // toutes les stations, avec leur offre et son prix (bo_stations)
   const [commerciaux, setCommerciaux] = useState([])   // bo_commerciaux() — pour "Commercial référent" (commission, migration_v153)
   const [target, setTarget] = useState({})
-  const [nouveau, setNouveau] = useState({ nom: '', formule: 'pro', essai: true })
+  const [paysActifs, setPaysActifs] = useState([])
+  const [nouveau, setNouveau] = useState({ nom: '', formule: 'pro', essai: true, pays: '' })
   const [ficheId, setFicheId] = useState(null)
   const [fiche, setFiche] = useState(null)          // copie modifiable du client ouvert dans le tiroir
   const [factures, setFactures] = useState([])
@@ -51,12 +52,13 @@ export default function Clients() {
   const ok = (m) => { setErr(''); setMsg(m) }
 
   async function load() {
-    const [o, f, p] = await Promise.all([
+    const [o, f, p, pa] = await Promise.all([
       supabase.from('organisations').select('*').order('nom'),
       supabase.from('formules').select('*').order('ordre'),
       supabase.from('profiles').select('id, full_name, created_at').is('organisation_id', null).order('created_at', { ascending: false }),
+      supabase.from('pays').select('code, nom').eq('statut', 'actif').order('nom'),
     ])
-    setOrgs(o.data || []); setFormules(f.data || []); setOrphans(p.data || [])
+    setOrgs(o.data || []); setFormules(f.data || []); setOrphans(p.data || []); setPaysActifs(pa.data || [])
     const st = await supabase.rpc('bo_stations')
     setStations(st.data || [])
     const cm = await supabase.rpc('bo_commerciaux')
@@ -86,11 +88,12 @@ export default function Clients() {
   async function creer(e) {
     e.preventDefault()
     if (!nouveau.nom.trim()) { fail('Renseignez le nom du client.'); return }
+    if (paysActifs.length > 1 && !nouveau.pays) { fail('Choisissez le pays du client.'); return }
     setBusy(true)
-    const { data, error } = await supabase.rpc('create_organisation', { p_nom: nouveau.nom.trim(), p_formule: nouveau.formule, p_essai: nouveau.essai && essaiJours > 0 })
+    const { data, error } = await supabase.rpc('create_organisation', { p_nom: nouveau.nom.trim(), p_formule: nouveau.formule, p_essai: nouveau.essai && essaiJours > 0, p_pays_code: nouveau.pays || null })
     setBusy(false)
     if (error) return fail(error)
-    setNouveau({ nom: '', formule: nouveau.formule, essai: true })
+    setNouveau({ nom: '', formule: nouveau.formule, essai: true, pays: nouveau.pays })
     ok(`Client créé. Code d'invitation : ${data?.code_invitation || ''}${data?.essai_jusqu_au ? `. Essai gratuit jusqu'au ${frDate(data.essai_jusqu_au)}` : ''}`); load()
   }
 
@@ -206,6 +209,12 @@ export default function Clients() {
             <Input value={nouveau.nom} onChange={e => setNouveau({ ...nouveau, nom: e.target.value })} placeholder="ex : Stations Dossou" />
           </Field>
           <Field label="Offre de ses stations"><Select value={nouveau.formule} onChange={e => setNouveau({ ...nouveau, formule: e.target.value })} options={optionsFormule} /></Field>
+          {paysActifs.length > 1 && (
+            <Field label="Pays" required>
+              <Select value={nouveau.pays} onChange={e => setNouveau({ ...nouveau, pays: e.target.value })}
+                options={[{ value: '', label: '— Choisir —' }, ...paysActifs.map(p => ({ value: p.code, label: p.nom }))]} />
+            </Field>
+          )}
           <Button type="submit" tone="primary" disabled={busy}>Créer le client</Button>
         </form>
         {essaiJours > 0 && <Checkbox checked={nouveau.essai} onChange={v => setNouveau({ ...nouveau, essai: v })} label={`Commencer par un essai gratuit de ${essaiJours} jours`} style={{ marginTop: 'var(--sp-4)' }} />}
