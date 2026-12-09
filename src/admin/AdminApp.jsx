@@ -20,6 +20,7 @@ const Aide = lazy(() => import('./Aide.jsx'))
 const Pays = lazy(() => import('./Pays.jsx'))
 const MonPays = lazy(() => import('./MonPays.jsx'))
 const MonEquipe = lazy(() => import('./MonEquipe.jsx'))
+const Redevances = lazy(() => import('./Redevances.jsx'))
 
 // Back-office PumpIT : l'espace de l'exploitant de la plateforme, séparé de l'application
 // des clients. Ici on ne voit pas « un client » mais tous : supervision, abonnements,
@@ -44,6 +45,9 @@ const NAV = [
   { to: '/admin/notifications', perm: 'notifications', icon: 'bell', label: 'Notifications', court: 'Notifs', el: <Notifications /> },
   { to: '/admin/reglages', perm: 'reglages', icon: 'settings', label: 'Réglages', court: 'Réglages', el: <Reglages /> },
   { to: '/admin/pays', perm: 'pays', icon: 'map-pin', label: 'Pays', court: 'Pays', el: <Pays /> },
+  // Un seul écran pour PumpIT (tous pays) ET partenaire_admin (ses pays seulement) —
+  // v_redevances_partenaire filtre déjà, comme Supervision/Clients/Assistance (Lot 5).
+  { to: '/admin/redevances', perm: 'redevances', icon: 'wallet', label: 'Redevances', court: 'Redevances', el: <Redevances /> },
   // Les 2 rubriques suivantes n'apparaissent que pour partenaire_admin (seul rôle avec
   // ces 2 permissions, voir migration_v202/v203) — invisibles pour tous les rôles
   // existants, qui ne les ont jamais eues.
