@@ -18,12 +18,17 @@ const Notifications = lazy(() => import('./Notifications.jsx'))
 const Activite = lazy(() => import('./Activite.jsx'))
 const Aide = lazy(() => import('./Aide.jsx'))
 const Pays = lazy(() => import('./Pays.jsx'))
+const MonPays = lazy(() => import('./MonPays.jsx'))
+const MonEquipe = lazy(() => import('./MonEquipe.jsx'))
 
 // Back-office PumpIT : l'espace de l'exploitant de la plateforme, séparé de l'application
 // des clients. Ici on ne voit pas « un client » mais tous : supervision, abonnements,
 // factures, assistance. Accès réservé à l'administrateur de la plateforme (contrôlé dans
 // App.jsx pour l'affichage, et par la base pour chaque donnée).
-const ROLE_LABEL = { super_admin: 'Super administrateur', admin: 'Administrateur', support: 'Support', comptable: 'Comptable', commercial: 'Commercial' }
+const ROLE_LABEL = {
+  super_admin: 'Super administrateur', admin: 'Administrateur', support: 'Support', comptable: 'Comptable', commercial: 'Commercial',
+  partenaire_admin: 'Partenaire — administrateur', partenaire_commercial: 'Partenaire — commercial', partenaire_support: 'Partenaire — support',
+}
 
 // Chaque rubrique demande une permission : un agent ne voit que ce que son rôle autorise.
 // La base applique les mêmes permissions à chaque lecture et à chaque action.
@@ -39,6 +44,11 @@ const NAV = [
   { to: '/admin/notifications', perm: 'notifications', icon: 'bell', label: 'Notifications', court: 'Notifs', el: <Notifications /> },
   { to: '/admin/reglages', perm: 'reglages', icon: 'settings', label: 'Réglages', court: 'Réglages', el: <Reglages /> },
   { to: '/admin/pays', perm: 'pays', icon: 'map-pin', label: 'Pays', court: 'Pays', el: <Pays /> },
+  // Les 2 rubriques suivantes n'apparaissent que pour partenaire_admin (seul rôle avec
+  // ces 2 permissions, voir migration_v202/v203) — invisibles pour tous les rôles
+  // existants, qui ne les ont jamais eues.
+  { to: '/admin/mon-pays', perm: 'parametres_pays', icon: 'map-pin', label: 'Mon pays', titre: 'Paramètres de mon pays', court: 'Mon pays', el: <MonPays /> },
+  { to: '/admin/mon-equipe', perm: 'equipe_partenaire', icon: 'shield-check', label: 'Mon équipe', court: 'Équipe', el: <MonEquipe /> },
   // perm: 'supervision' ici uniquement parce que les 5 rôles backoffice l'ont TOUS — pas une
   // vraie restriction : ce guide n'affiche que les rubriques déjà accordées à l'agent (voir
   // Aide.jsx), donc il doit rester visible à tout le monde.

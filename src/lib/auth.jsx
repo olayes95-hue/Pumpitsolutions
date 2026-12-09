@@ -24,6 +24,7 @@ export function AuthProvider({ children }) {
   const [formules, setFormules] = useState([])
   const [reglagesPlateforme, setReglagesPlateforme] = useState(null)
   const [permsPlateforme, setPermsPlateforme] = useState([])
+  const [agentPays, setAgentPays] = useState([])
   const [loading, setLoading] = useState(true)
   // Mot de passe oublié : le lien reçu par email établit une session SUPABASE "recovery"
   // (événement PASSWORD_RECOVERY) avant même que l'utilisateur ait choisi un nouveau mot de
@@ -161,6 +162,15 @@ export function AuthProvider({ children }) {
     })
   }, [profile?.id, profile?.plateforme_role, profile?.is_platform_admin])
 
+  // Pays assignés à CET agent (table agent_pays, Lot 4/5 multi-pays) — distinct de `pays`
+  // ci-dessus, qui est le pays du client tenant. Vide pour tout agent qui n'est pas un
+  // partenaire (table vide pour lui).
+  useEffect(() => {
+    if (!profile?.id || !profile?.plateforme_role) { setAgentPays([]); return }
+    supabase.from('agent_pays').select('pays:pays_code(code, nom, devise_symbole)').eq('agent_id', profile.id)
+      .then(({ data }) => setAgentPays((data || []).map(r => r.pays).filter(Boolean)))
+  }, [profile?.id, profile?.plateforme_role])
+
   // Seuil de déconnexion auto, réglable par l'admin (Stations & équipe) — utile sur les
   // téléphones partagés en station, pour ne pas rester connecté indéfiniment.
   useEffect(() => {
@@ -211,6 +221,8 @@ export function AuthProvider({ children }) {
     // Agent PumpIT : toute personne ayant un rôle dans le back-office, et ses permissions.
     isAgent: estAgent,
     agentCan: (permission) => permsPlateforme.includes(permission),
+    // Pays assignés à cet agent (Lot 4/5) — [] pour tout agent qui n'est pas partenaire.
+    agentPays,
     // Abonnement : offre du client, fonctions incluses, essai, blocage.
     // Un client bloqué (suspendu ou essai terminé) ne reçoit plus aucune donnée de la base
     // (voir current_org_id()) ; un agent PumpIT n'est jamais bloqué.
