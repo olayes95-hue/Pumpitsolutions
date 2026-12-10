@@ -129,6 +129,13 @@ export default function Submit() {
   // migration_v183.
   const [carburantExtraTypes, setCarburantExtraTypes] = useState([])
   const [carburantExtra, setCarburantExtra] = useState({})
+  // Relevés compteur génériques (Lot 3 dette technique, dette carburant multi-types) :
+  // une pompe peut être affectée à un type additionnel (station_machines.produit_id) —
+  // chaque pompe a alors SON relevé, en parallèle de la saisie à plat ci-dessus
+  // (litres/bon/espèce, inchangée). N'affecte jamais essence/gasoil (e*_m/g*_m).
+  const [extraMachines, setExtraMachines] = useState({})       // {produit_nom: [{id, numero, cote}]}
+  const [extraReleves, setExtraReleves] = useState({})         // {station_machine_id: {matin, soir}}
+  const [extraPrevReleves, setExtraPrevReleves] = useState({}) // {station_machine_id: {matin, date}} — dernier jour saisi avant `date`
   // Demandes d'explication (RH léger, migration_v152) adressées à MOI — l'employé répond
   // directement ici, pas besoin d'un accès admin pour voir/répondre à sa propre demande (RLS).
   const [expenses, setExpenses] = useState([])
@@ -204,13 +211,37 @@ export default function Submit() {
   useEffect(() => {
     if (!stationId) return
     Promise.all([
-      supabase.from('station_machines').select('produit_id').eq('station_id', stationId),
+      supabase.from('station_machines').select('id, numero, cote, produit_id').eq('station_id', stationId),
       supabase.from('products').select('id, nom, prix_vente').eq('categorie', 'carburant').eq('actif', true).eq('statut', 'valide'),
     ]).then(([sm, pr]) => {
-      const ids = new Set((sm.data || []).map(x => x.produit_id))
+      const machines = sm.data || []
+      const idToNom = Object.fromEntries((pr.data || []).map(p => [p.id, p.nom]))
+      const parProduit = {}
+      for (const m of machines) {
+        const nom = idToNom[m.produit_id]
+        if (!nom || nom === 'Essence' || nom === 'Gasoil') continue
+        ;(parProduit[nom] ||= []).push({ id: m.id, numero: m.numero, cote: m.cote })
+      }
+      setExtraMachines(parProduit)
+      const ids = new Set(machines.map(x => x.produit_id))
       setCarburantExtraTypes((pr.data || []).filter(p => ids.has(p.id) && p.nom !== 'Essence' && p.nom !== 'Gasoil'))
     })
   }, [stationId])
+
+  // Relevés du jour (prefill) et du dernier jour saisi avant `date` (garde-fou "l'index ne
+  // peut que monter", même logique que prevMorning pour essence/gasoil, généralisée).
+  useEffect(() => {
+    if (!stationId || isVendeuse) return
+    supabase.from('machine_releves').select('station_machine_id, index_matin, index_soir').eq('station_id', stationId).eq('report_date', date)
+      .then(({ data }) => setExtraReleves(Object.fromEntries((data || []).map(r => [r.station_machine_id, { matin: r.index_matin ?? '', soir: r.index_soir ?? '' }]))))
+    supabase.from('machine_releves').select('station_machine_id, index_matin, report_date').eq('station_id', stationId).lt('report_date', date)
+      .order('report_date', { ascending: false })
+      .then(({ data }) => {
+        const prev = {}
+        for (const r of (data || [])) if (!(r.station_machine_id in prev)) prev[r.station_machine_id] = { matin: r.index_matin, date: r.report_date }
+        setExtraPrevReleves(prev)
+      })
+  }, [stationId, date])
   useEffect(() => { supabase.from('products').select('nom,prix_vente,consigne_prix').eq('categorie', 'gaz').then(({ data }) => {
     const m = {}, c = {}; (data || []).forEach(p => { m[p.nom] = N(p.prix_vente); c[p.nom] = N(p.consigne_prix) }); setGazPrices(m); setGazConsignePrices(c)
   }) }, [])
@@ -586,6 +617,7 @@ export default function Submit() {
   const numProps = (k) => ({ value: f[k], onChange: e => set(k, e.target.value), onBlur: () => set(k, formatThousands(f[k])) })
   const setExtra = (nom, k, v) => setCarburantExtra(p => ({ ...p, [nom]: { ...p[nom], [k]: v } }))
   const extraProps = (nom, k) => ({ value: carburantExtra[nom]?.[k] ?? '', onChange: e => setExtra(nom, k, e.target.value), onBlur: () => setExtra(nom, k, formatThousands(carburantExtra[nom]?.[k] ?? '')) })
+  const setExtraReleve = (machineId, k, v) => setExtraReleves(p => ({ ...p, [machineId]: { ...p[machineId], [k]: v } }))
   // Comme numProps, mais marque le champ "touché" dès la première frappe — pour que le
   // préremplissage (gaz/lubrifiant, voir plus haut) ne vienne plus écraser une correction du gérant.
   const touchedNumProps = (k, setTouched) => ({ value: f[k], onChange: e => { setTouched(true); set(k, e.target.value) }, onBlur: () => set(k, formatThousands(f[k])) })
@@ -814,6 +846,18 @@ export default function Submit() {
         return
       }
     }
+    // Même garde-fou, généralisé aux relevés d'un type additionnel (station_machines) —
+    // jamais essence/gasoil, qui ont le leur ci-dessus, inchangé.
+    if (!forceMeter) {
+      for (const [machineId, prev] of Object.entries(extraPrevReleves)) {
+        const now = N(extraReleves[machineId]?.matin)
+        if (now > 0 && N(prev.matin) > 0 && now < N(prev.matin)) {
+          setMeterWarn(`Index du matin incohérent sur une pompe d'un carburant additionnel : ${Math.round(now)} < ${Math.round(prev.matin)} (relevé du ${frDate(prev.date)}). Un index de pompe ne peut que MONTER.`)
+          fail('Relevé compteur du matin incohérent (carburant additionnel) — voir la section correspondante ci-dessus.', 'meters-matin', matinMetersRef)
+          return
+        }
+      }
+    }
     const sid = stationId
     try {
       // pu figé à la saisie, comme ess_pu/gas_pu — le prix de vente qui compte reste celui du
@@ -888,6 +932,20 @@ export default function Submit() {
         p_snapshot: snapRows, p_expenses: exRows, p_deliveries: lvRows, p_deposits: depRows, p_superette_cogs: cogs,
       })
       if (e1) throw e1
+
+      // Relevés compteur d'un type additionnel (Lot 3 dette technique) : table séparée,
+      // indépendante de la transaction RPC ci-dessus — même principe que les bouteilles
+      // de gaz plus bas (upsert idempotent, un relevé par pompe et par jour).
+      const releveRows = Object.entries(extraReleves)
+        .filter(([, r]) => N(r.matin) || N(r.soir))
+        .map(([machineId, r]) => ({
+          station_id: sid, station_machine_id: Number(machineId), report_date: date,
+          index_matin: r.matin === '' ? null : numFR(r.matin), index_soir: r.soir === '' ? null : numFR(r.soir),
+        }))
+      if (releveRows.length) {
+        const { error: emr } = await supabase.from('machine_releves').upsert(releveRows, { onConflict: 'station_machine_id,report_date' })
+        if (emr) throw emr
+      }
 
       // Bouteilles de gaz (pleines/vides/consignées, voir migration_v134) : pas dans la
       // transaction RPC ci-dessus (table séparée, indépendante du reste) — remplace les
@@ -1338,6 +1396,23 @@ export default function Submit() {
             const declare = N(carburantExtra[pr.nom]?.bon) + N(carburantExtra[pr.nom]?.espece)
             return (
               <FormSection key={pr.nom} title={`${pr.nom} — ${pr.prix_vente} F/L`} style={{ marginTop: 'var(--sp-4)' }}>
+                {(extraMachines[pr.nom] || []).length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', marginBottom: 'var(--sp-4)' }}>
+                    <span style={{ font: '500 13px/1.3 var(--font-ui)', color: 'var(--text-muted)' }}>Relevés compteur (matin / 16h)</span>
+                    {(extraMachines[pr.nom] || []).map(m => (
+                      <div key={m.id} style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                        <span style={{ font: '400 13px/1.4 var(--font-ui)', minWidth: 90 }}>Pompe {m.numero}{m.cote.toUpperCase()}</span>
+                        <Field label="Matin" style={{ flex: '1 1 120px' }}>
+                          <Input type="text" inputMode="decimal" numeric value={extraReleves[m.id]?.matin ?? ''} onChange={e => setExtraReleve(m.id, 'matin', e.target.value)} />
+                        </Field>
+                        <Field label="16h" style={{ flex: '1 1 120px' }}>
+                          <Input type="text" inputMode="decimal" numeric value={extraReleves[m.id]?.soir ?? ''} onChange={e => setExtraReleve(m.id, 'soir', e.target.value)} />
+                        </Field>
+                        {extraPrevReleves[m.id] && <span style={{ font: '400 12px/1.3 var(--font-ui)', color: 'var(--text-muted)' }}>veille : {Math.round(extraPrevReleves[m.id].matin).toLocaleString('fr-FR')}</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap' }}>
                   <Field label="Litres" style={{ flex: '1 1 140px' }}><Input type="text" inputMode="decimal" numeric {...extraProps(pr.nom, 'litres')} /></Field>
                   <Field label="Vente à bon" style={{ flex: '1 1 140px' }}><Input type="text" inputMode="decimal" numeric {...extraProps(pr.nom, 'bon')} /></Field>
