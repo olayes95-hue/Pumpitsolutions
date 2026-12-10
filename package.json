@@ -11,6 +11,7 @@
     "test": "vitest",
     "test:run": "vitest run",
     "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },
@@ -29,6 +30,7 @@
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
     "@testing-library/user-event": "^14.6.1",
+    "@types/react": "^18.3.32",
     "@vitejs/plugin-react": "^4.3.1",
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.1.9",
@@ -37,6 +39,7 @@
     "eslint-plugin-react-refresh": "^0.5.8",
     "jsdom": "^29.1.1",
     "prettier": "^3.10.2",
+    "typescript": "^7.0.2",
     "vite": "^5.4.8",
     "vitest": "^2.1.9"
   }

@@ -1,3 +1,4 @@
+// @ts-check
 import { useAuth } from './auth.jsx'
 import { useStation } from './station.jsx'
 import { fonctionsDe, activitesDe } from './formules'
@@ -13,8 +14,11 @@ import { fonctionsDe, activitesDe } from './formules'
 // has('finance')     -> la fonction est-elle incluse ?
 // activite('gaz')    -> l'activité est-elle incluse ? (carburant, lubrifiant, gaz, superette)
 export function useOffre() {
-  const { organisation, formules, reglagesPlateforme, abonnement } = useAuth()
-  const station = useStation()
+  // useAuth() n'est pas encore annoté (lib/auth.jsx, hors scope de ce lot) : any
+  // assumé ici plutôt que deviner sa forme complète.
+  const { organisation, formules, reglagesPlateforme, abonnement } = /** @type {any} */ (useAuth() || {})
+  // useStation() n'est pas encore annoté (lib/station.jsx, hors scope de ce lot).
+  const station = /** @type {any} */ (useStation())
   const cle = abonnement?.enEssai && reglagesPlateforme?.essai_formule
     ? reglagesPlateforme.essai_formule
     : (station?.current?.formule || organisation?.formule)
@@ -22,8 +26,8 @@ export function useOffre() {
   const activites = activitesDe(formules, cle)
   return {
     cle,
-    offre: (formules || []).find(f => f.key === cle) || null,
-    has: (fonction) => !fonctions || fonctions.includes(fonction),
-    activite: (a) => !activites || activites.includes(a),
+    offre: (formules || []).find((/** @type {{ key: string }} */ f) => f.key === cle) || null,
+    has: (/** @type {string} */ fonction) => !fonctions || fonctions.includes(fonction),
+    activite: (/** @type {string} */ a) => !activites || activites.includes(a),
   }
 }
