@@ -8,6 +8,7 @@ import { Input } from '../ds/pumpit/components/forms/Input.jsx'
 import { Select } from '../ds/pumpit/components/forms/Select.jsx'
 import { AlertBanner } from '../ds/pumpit/components/feedback/AlertBanner.jsx'
 import { Drawer } from '../ds/pumpit/components/feedback/Drawer.jsx'
+import { compressImage, uploadEvidence } from '../lib/image'
 
 const nombre = (v) => { const n = Number(String(v ?? '').replace(/\s/g, '').replace(',', '.')); return String(v ?? '').trim() === '' || isNaN(n) ? null : n }
 const STATUT_TONE = { actif: 'ok', en_preparation: 'warn', inactif: 'idle' }
@@ -24,6 +25,7 @@ export default function Pays() {
   const [fiche, setFiche] = useState(null)
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
+  const [logoBusy, setLogoBusy] = useState(null)
 
   const fail = (e) => { setMsg(''); setErr(e?.message || String(e)) }
   const ok = (m) => { setErr(''); setMsg(m) }
@@ -50,6 +52,7 @@ export default function Pays() {
     } : {
       nouveau: true, code: '', nom: '', statut: 'en_preparation', devise_symbole: 'F',
       taux_tva: 0, taux_impot_resultat_defaut: 0.001, essai_jours: 30, frais_mise_en_service: 0, redevance_station_mensuelle: 0,
+      couleur_primaire: '#00C26A', couleur_sombre: '#0B1F17',
     })
   }
 
@@ -67,6 +70,7 @@ export default function Pays() {
       redevance_station_mensuelle: nombre(fiche.redevance_station_mensuelle) ?? 0,
       organisme_controle: String(fiche.organisme_controle || '').trim() || null,
       partenaire_id: fiche.partenaire_id || null,
+      couleur_primaire: fiche.couleur_primaire || '#00C26A', couleur_sombre: fiche.couleur_sombre || '#0B1F17',
       support: { telephone: fiche.support_telephone || '', whatsapp: fiche.support_whatsapp || '', email: fiche.support_email || '', horaires: fiche.support_horaires || '' },
       legal: { raison_sociale: fiche.legal_raison_sociale || '', rccm: fiche.legal_rccm || '', ifu: fiche.legal_ifu || '', adresse: fiche.legal_adresse || '', cgu_url: fiche.legal_cgu_url || '' },
       paiement: String(fiche.paiement_texte || '').split(',').map(s => s.trim()).filter(Boolean),
@@ -83,6 +87,23 @@ export default function Pays() {
     }
     setFiche(null); load()
   }
+
+  // Logo du pays (Lot 9) : même patron que les photos de vitrine_contenu
+  // (Reglages.jsx) — bucket "vitrine" déjà public, chemin stocké, URL dérivée à l'affichage.
+  async function uploadLogo(colonne, file) {
+    if (!file || fiche.nouveau) return
+    setErr(''); setMsg(''); setLogoBusy(colonne)
+    try {
+      const compressed = await compressImage(file)
+      const path = await uploadEvidence(supabase, 'vitrine', `marque/${fiche.code}`, compressed)
+      const { error } = await supabase.from('pays').update({ [colonne]: path }).eq('code', fiche.code)
+      if (error) throw error
+      setFiche(f => ({ ...f, [colonne]: path }))
+      setMsg('Logo mis à jour.'); load()
+    } catch (e) { setErr(e.message || String(e)) }
+    finally { setLogoBusy(null) }
+  }
+  const logoUrl = (path) => path ? supabase.storage.from('vitrine').getPublicUrl(path).data.publicUrl : null
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-5)' }}>
@@ -162,6 +183,34 @@ export default function Pays() {
                 options={[{ value: '', label: '— Direct PumpIT —' }, ...partenaires.map(pt => ({ value: pt.id, label: pt.full_name }))]} />
             </Field>
             <Field label="Moyens de paiement acceptés" hint="Séparés par des virgules."><Input value={fiche.paiement_texte || ''} onChange={e => setFiche({ ...fiche, paiement_texte: e.target.value })} placeholder="Mobile Money, espèces, virement" /></Field>
+
+            <div style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 'var(--sp-4)', font: 'var(--fw-semibold) 14px/1.3 var(--font-ui)' }}>Image de marque</div>
+            <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+              <Field label="Couleur principale" hint="Vert PumpIT par défaut." style={{ flex: '1 1 160px' }}>
+                <input type="color" value={fiche.couleur_primaire || '#00C26A'} onChange={e => setFiche({ ...fiche, couleur_primaire: e.target.value })} style={{ width: 56, height: 36, border: '1px solid var(--border-default)', borderRadius: 'var(--radius-1)', cursor: 'pointer' }} />
+              </Field>
+              <Field label="Couleur sombre" hint="Fond foncé / navigation." style={{ flex: '1 1 160px' }}>
+                <input type="color" value={fiche.couleur_sombre || '#0B1F17'} onChange={e => setFiche({ ...fiche, couleur_sombre: e.target.value })} style={{ width: 56, height: 36, border: '1px solid var(--border-default)', borderRadius: 'var(--radius-1)', cursor: 'pointer' }} />
+              </Field>
+            </div>
+            {fiche.nouveau ? (
+              <span style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)' }}>Enregistrez d'abord le pays pour pouvoir y téléverser un logo.</span>
+            ) : (
+              <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                <Field label="Logo principal (foncé sur fond clair)" style={{ flex: '1 1 220px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)' }}>
+                    {logoUrl(fiche.logo_principal) && <img src={logoUrl(fiche.logo_principal)} alt="" style={{ height: 32, background: 'var(--brume)', borderRadius: 'var(--radius-1)', padding: 4 }} />}
+                    <Input type="file" accept="image/*" disabled={logoBusy === 'logo_principal'} onChange={e => { const f = e.target.files[0]; e.target.value = ''; if (f) uploadLogo('logo_principal', f) }} />
+                  </div>
+                </Field>
+                <Field label="Logo inverse (clair sur fond foncé)" style={{ flex: '1 1 220px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)' }}>
+                    {logoUrl(fiche.logo_inverse) && <img src={logoUrl(fiche.logo_inverse)} alt="" style={{ height: 32, background: 'var(--nuit)', borderRadius: 'var(--radius-1)', padding: 4 }} />}
+                    <Input type="file" accept="image/*" disabled={logoBusy === 'logo_inverse'} onChange={e => { const f = e.target.files[0]; e.target.value = ''; if (f) uploadLogo('logo_inverse', f) }} />
+                  </div>
+                </Field>
+              </div>
+            )}
             <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
               <Field label="Raison sociale (mentions légales)" style={{ flex: '2 1 220px' }}><Input value={fiche.legal_raison_sociale || ''} onChange={e => setFiche({ ...fiche, legal_raison_sociale: e.target.value })} /></Field>
               <Field label="RCCM" style={{ flex: '1 1 140px' }}><Input value={fiche.legal_rccm || ''} onChange={e => setFiche({ ...fiche, legal_rccm: e.target.value })} /></Field>

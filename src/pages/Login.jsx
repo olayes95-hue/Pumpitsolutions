@@ -8,6 +8,7 @@ import { Icon } from '../ds/pumpit/components/core/Icon.jsx'
 import { Field } from '../ds/pumpit/components/forms/Field.jsx'
 import { Input } from '../ds/pumpit/components/forms/Input.jsx'
 import { AlertBanner } from '../ds/pumpit/components/feedback/AlertBanner.jsx'
+import Logo from '../components/Logo.jsx'
 
 export function PasswordRules({ password }) {
   return (
@@ -66,7 +67,7 @@ export default function Login() {
     <Viewport>
       <div className="pi-auth">
         <div className="pi-auth-brand">
-          <img src="/brand/pumpit-logo-inverse.png" alt="PumpIT" />
+          <Logo variant="inverse" />
           <div>
             <p className="slogan">Pilotez votre station, où que vous soyez.</p>
             <p className="sub">Carburants, lubrifiants, gaz, supérette : chaque litre compté, chaque versement suivi.</p>

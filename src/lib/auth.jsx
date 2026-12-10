@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { supabase } from './supabase'
 import { fonctionsDe, etatAbonnement } from './formules'
 import { today, setDeviseSymbole } from './format'
+import { appliquerTheme } from './theme'
 
 const AuthCtx = createContext(null)
 export const useAuth = () => useContext(AuthCtx)
@@ -167,9 +168,15 @@ export function AuthProvider({ children }) {
   // partenaire (table vide pour lui).
   useEffect(() => {
     if (!profile?.id || !profile?.plateforme_role) { setAgentPays([]); return }
-    supabase.from('agent_pays').select('pays:pays_code(code, nom, devise_symbole)').eq('agent_id', profile.id)
+    supabase.from('agent_pays').select('pays:pays_code(code, nom, devise_symbole, couleur_primaire, couleur_sombre, logo_principal, logo_inverse)').eq('agent_id', profile.id)
       .then(({ data }) => setAgentPays((data || []).map(r => r.pays).filter(Boolean)))
   }, [profile?.id, profile?.plateforme_role])
+
+  // Image de marque par pays (Lot 9) : le pays du client tenant s'il existe, sinon celui
+  // de l'agent connecté s'il en a exactement un (jamais une devinette sur plusieurs pays).
+  useEffect(() => {
+    appliquerTheme(pays || (agentPays.length === 1 ? agentPays[0] : null))
+  }, [pays, agentPays])
 
   // Seuil de déconnexion auto, réglable par l'admin (Stations & équipe) — utile sur les
   // téléphones partagés en station, pour ne pas rester connecté indéfiniment.
