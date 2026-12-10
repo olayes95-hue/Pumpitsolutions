@@ -293,7 +293,7 @@ export default function Orders() {
     setErr(''); setMatinWarn('')
     try {
       const deja = N(recvTotals[o.id]?.quantite_recue_total)
-      const result = await receptionnerCommande({ supabase, bucket: BORDEREAUX_BUCKET, stationId, session, order: o, recv: r, settings, deja })
+      const result = await receptionnerCommande({ supabase, bucket: BORDEREAUX_BUCKET, stationId, session, order: o, recv: r, settings, deja, products })
       if (result.warnEcart) { setRecv(p => ({ ...p, [o.id]: { ...r, warnEcart: result.warnEcart } })); return }
       setRecv(p => ({ ...p, [o.id]: undefined }))
       flash(result.complet ? 'Commande soldée — stock mis à jour' : `Réception partielle (${result.total.toLocaleString('fr-FR')}/${N(o.quantite_commandee).toLocaleString('fr-FR')})`)

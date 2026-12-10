@@ -7,8 +7,17 @@ import { numFR, today } from './format'
 
 export const N = (v) => (v ? (numFR(v) ?? 0) : 0)
 
-export const prixAchat = (produit, settings) =>
-  produit === 'gasoil' ? N(settings.gasoil_pa || 730) : N(settings.essence_pa || 705)
+// Essence/gasoil INTACTS (repli sur settings, comme avant). Pour tout autre produit
+// (type additionnel, carburant_extra) : prix d'achat lu directement sur sa propre ligne
+// products.prix_achat — jamais un repli sur le prix essence, qui serait faux pour un
+// autre carburant.
+export const prixAchat = (produit, settings, products) => {
+  if (produit === 'gasoil') return N(settings.gasoil_pa || 730)
+  if (produit === 'essence') return N(settings.essence_pa || 705)
+  const pr = (products || []).find(p => p.categorie === 'carburant' && p.nom === produit)
+  if (!pr) throw new Error(`Prix d'achat introuvable pour « ${produit} » — ce produit doit exister dans le catalogue (Produits et prix).`)
+  return N(pr.prix_achat)
+}
 
 // Quantité déclarée reçue vs mesure physique cuve_après−cuve_avant (CETTE réception).
 // Un écart important signale un relevé « cuve avant » pris trop tôt (pollué par des ventes
@@ -61,7 +70,15 @@ export function packagingSplit({ pr, qteCartons, qteUnites }) {
 // JAMAIS baisser une valeur déjà enregistrée plus haute (ex. une déclaration manuelle « Stock
 // du matin » plus précise que n'importe quelle réception) : prend le maximum entre l'existant
 // et ce que les réceptions indiquent, jamais un écrasement pur.
+// Essence/gasoil INTACTS, branche identique à avant. Pour tout autre produit : jamais
+// imputé à ess_stock par défaut (bug latent corrigé, voir migration_v210) — suivi dans
+// carburant_extra[produit].cuve si une cuve est configurée (station_cuves), sinon
+// échoue explicitement plutôt que d'imputer silencieusement à l'essence. Même logique
+// "jamais une baisse" que le chemin essence/gasoil, répliquée côté serveur dans
+// recompute_daily_stock() (appelée par la transaction RPC de réception — cette version
+// JS est appelée séparément par Orders.jsx, doit rester cohérente avec elle).
 export async function recomputeDailyStock({ supabase, stationId, produit, day }) {
+  const estEssenceGasoil = produit === 'essence' || produit === 'gasoil'
   const champStock = produit === 'gasoil' ? 'gas_stock' : 'ess_stock'
   // order_receptions n'a pas de colonne "produit" directe (elle vient de fuel_orders) — on
   // récupère d'abord les commandes de ce produit, puis les réceptions de ce jour parmi elles.
@@ -72,18 +89,32 @@ export async function recomputeDailyStock({ supabase, stationId, produit, day })
     .eq('station_id', stationId).eq('report_date', day).in('order_id', orderIds).not('cuve_apres', 'is', null)
   const maxCuveApres = (recs || []).reduce((m, r) => Math.max(m, N(r.cuve_apres)), -Infinity)
   if (maxCuveApres === -Infinity) return // aucune réception ce jour pour ce produit : ne touche rien
-  const { data: dr } = await supabase.from('daily_reports').select(champStock).eq('station_id', stationId).eq('report_date', day).maybeSingle()
-  const actuel = dr ? N(dr[champStock]) : -Infinity
+
+  if (estEssenceGasoil) {
+    const { data: dr } = await supabase.from('daily_reports').select(champStock).eq('station_id', stationId).eq('report_date', day).maybeSingle()
+    const actuel = dr ? N(dr[champStock]) : -Infinity
+    const nouveau = Math.max(actuel, maxCuveApres)
+    if (nouveau === actuel) return
+    const { error } = await supabase.from('daily_reports').upsert({ station_id: stationId, report_date: day, [champStock]: nouveau }, { onConflict: 'station_id,report_date' })
+    if (error) throw error
+    return
+  }
+
+  const { data: cuve } = await supabase.from('station_cuves').select('id').eq('station_id', stationId).eq('produit', produit).maybeSingle()
+  if (!cuve) throw new Error(`Cuve non configurée pour « ${produit} » à cette station — créez-la dans station_cuves avant de réceptionner.`)
+  const { data: dr } = await supabase.from('daily_reports').select('carburant_extra').eq('station_id', stationId).eq('report_date', day).maybeSingle()
+  const actuel = N(dr?.carburant_extra?.[produit]?.cuve) || -Infinity
   const nouveau = Math.max(actuel, maxCuveApres)
   if (nouveau === actuel) return
-  const { error } = await supabase.from('daily_reports').upsert({ station_id: stationId, report_date: day, [champStock]: nouveau }, { onConflict: 'station_id,report_date' })
+  const extra = { ...(dr?.carburant_extra || {}), [produit]: { ...(dr?.carburant_extra?.[produit] || {}), cuve: nouveau } }
+  const { error } = await supabase.from('daily_reports').upsert({ station_id: stationId, report_date: day, carburant_extra: extra }, { onConflict: 'station_id,report_date' })
   if (error) throw error
 }
 
 // Valide + écrit en base une réception (partielle ou soldante). Lève une Error pour les
 // erreurs de saisie bloquantes ; renvoie { warnEcart } pour un écart à confirmer (non bloquant,
 // l'appelant réaffiche le formulaire avec la case « forcer ») ; renvoie { complet, total } au succès.
-export async function receptionner({ supabase, bucket, stationId, session, order, recv, settings, deja }) {
+export async function receptionner({ supabase, bucket, stationId, session, order, recv, settings, deja, products }) {
   const day = recv.date || today()
   const recu = N(recv.quantite_recue)
   if (!recu || recu <= 0) throw new Error('Renseignez la quantité effectivement reçue (> 0).')
@@ -97,18 +128,24 @@ export async function receptionner({ supabase, bucket, stationId, session, order
     if (warn) return { warnEcart: warn }
     // Si le relevé du matin de ce jour n'a pas encore été saisi, il risque de capter le niveau
     // APRÈS cette livraison plutôt que celui d'avant (le relevé du matin doit précéder toute
-    // réception pour que l'anti-coulage reste fiable — cf. migration v53).
+    // réception pour que l'anti-coulage reste fiable — cf. migration v53). Essence/gasoil
+    // uniquement : un type additionnel n'a pas encore de "relevé du matin" de cuve (seulement
+    // un relevé compteur par machine, voir machine_releves) — ce signal ne s'applique pas,
+    // jamais imputé à l'essence par défaut.
+    const estEssenceGasoil = order.produit === 'essence' || order.produit === 'gasoil'
     const champMatin = order.produit === 'gasoil' ? 'gas_stock_matin' : 'ess_stock_matin'
     const champStock = order.produit === 'gasoil' ? 'gas_stock' : 'ess_stock'
-    const { data: dr } = await supabase.from('daily_reports').select(`${champMatin},${champStock}`).eq('station_id', stationId).eq('report_date', day).maybeSingle()
-    matinManquant = !dr || dr[champMatin] == null
+    const dr = estEssenceGasoil
+      ? (await supabase.from('daily_reports').select(`${champMatin},${champStock}`).eq('station_id', stationId).eq('report_date', day).maybeSingle()).data
+      : null
+    matinManquant = estEssenceGasoil && (!dr || dr[champMatin] == null)
     // Signal de qualité de saisie (pas une protection du stock lui-même — voir recomputeDailyStock,
     // qui prend le MAX de toutes les réceptions du jour et ne peut plus être écrasé par une seule
     // mauvaise lecture) : si « cuve avant » saisi ici est très inférieur au stock déjà enregistré,
     // c'est probablement un ancien chiffre réutilisé plutôt qu'une relève à l'instant présent —
     // vaut la peine d'être signalé, même si ça n'abîmera plus le stock final désormais.
     const stockActuel = dr ? N(dr[champStock]) : null
-    if (!recv.forceEcart && stockActuel > 0) {
+    if (estEssenceGasoil && !recv.forceEcart && stockActuel > 0) {
       const ecartStock = stockActuel - N(recv.cuve_avant)
       const seuilStock = Math.max(stockActuel * 0.1, 200)
       if (ecartStock > seuilStock) {
@@ -130,7 +167,7 @@ export async function receptionner({ supabase, bucket, stationId, session, order
   // (déjà arrivé en production — la mise à jour du statut fuel_orders bloquée pour le gérant
   // sans que personne ne le voie, laissant des commandes "lancée" malgré une réception
   // enregistrée) laissait une incohérence au lieu de tout annuler. Voir migration_v122.
-  const prix = cat === 'carburant' ? prixAchat(order.produit, settings) : null
+  const prix = cat === 'carburant' ? prixAchat(order.produit, settings, products) : null
   const { error } = await supabase.rpc('receptionner_commande', {
     p_order_id: order.id, p_station_id: stationId, p_report_date: day, p_categorie: cat, p_produit: order.produit,
     p_quantite_recue: recu,

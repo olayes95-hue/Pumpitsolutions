@@ -34,7 +34,7 @@ export default function OrderReception({ stationId, date, settings = {}, onDone,
     const [o, rt, pr] = await Promise.all([
       supabase.from('fuel_orders').select('*').eq('station_id', stationId).in('statut', ['lancee', 'partielle']).order('created_at'),
       supabase.from('v_order_reception').select('*').eq('station_id', stationId),
-      supabase.from('products').select('categorie, nom, unite, conditionnement_nom, conditionnement_qte').eq('actif', true),
+      supabase.from('products').select('categorie, nom, unite, prix_achat, conditionnement_nom, conditionnement_qte').eq('actif', true),
     ])
     setOrders(o.data || [])
     const m = {}; for (const x of (rt.data || [])) m[x.order_id] = x; setTotals(m)
@@ -64,7 +64,7 @@ export default function OrderReception({ stationId, date, settings = {}, onDone,
     setErr(''); setMatinWarn('')
     try {
       const deja = N(totals[o.id]?.quantite_recue_total)
-      const result = await receptionnerCommande({ supabase, bucket: BORDEREAUX_BUCKET, stationId, session, order: o, recv: r, settings, deja })
+      const result = await receptionnerCommande({ supabase, bucket: BORDEREAUX_BUCKET, stationId, session, order: o, recv: r, settings, deja, products })
       if (result.warnEcart) { setRecv(p => ({ ...p, [o.id]: { ...r, warnEcart: result.warnEcart } })); return }
       setRecv(p => ({ ...p, [o.id]: undefined }))
       flash(result.complet ? 'Commande soldée — stock mis à jour' : `Réception partielle (${result.total.toLocaleString('fr-FR')}/${N(o.quantite_commandee).toLocaleString('fr-FR')})`)

@@ -18,6 +18,13 @@ describe('prixAchat', () => {
     expect(prixAchat('gasoil', {})).toBe(730)
     expect(prixAchat('essence', {})).toBe(705)
   })
+  it('pour un type additionnel, lit le prix d\'achat sur sa propre ligne products (jamais un repli essence)', () => {
+    const products = [{ categorie: 'carburant', nom: 'Petrole', prix_achat: 680 }]
+    expect(prixAchat('Petrole', { essence_pa: 705, gasoil_pa: 730 }, products)).toBe(680)
+  })
+  it('échoue explicitement si un type additionnel n\'existe pas dans le catalogue, plutôt que d\'imputer à l\'essence', () => {
+    expect(() => prixAchat('Petrole', { essence_pa: 705 }, [])).toThrow()
+  })
 })
 
 describe('ecartWarning', () => {
