@@ -12,6 +12,14 @@
 --  branches existantes restent identiques au caractère près (copiées depuis
 --  pg_get_viewdef en production, pas retranscrites à la main, pour éliminer tout
 --  risque de faute de frappe sur une vue de cette taille).
+--
+--  Correctif (trouvé en préparant le Lot 4, comparateur de schéma staging/prod) :
+--  v_alerts est créée en production avec l'option WITH (security_invoker=on) — comme
+--  34 autres vues du même genre — mais pg_get_viewdef() ne restitue QUE le texte de
+--  la requête, pas les options de stockage ; "create or replace view" sans la
+--  respécifier la supprime silencieusement. Première version de cette migration
+--  (déjà appliquée sur staging) l'avait perdue par inadvertance — corrigé ici avant
+--  toute application en production.
 -- ============================================================
 
 begin;
@@ -68,7 +76,7 @@ join public.products p on p.id = m.produit_id
 left join public.daily_reports d on d.station_id = m.station_id and d.report_date = m.report_date
 where m.prev_date = m.report_date - 1;
 
-create or replace view public.v_alerts as
+create or replace view public.v_alerts with (security_invoker=on) as
  SELECT x.station_id,
     x.report_date,
     'VERSEMENT_INCOMPLET'::text AS type,
