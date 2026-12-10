@@ -8,6 +8,7 @@ import Login from './pages/Login.jsx'
 import ResetPassword from './pages/ResetPassword.jsx'
 import NotifBanner from './components/NotifBanner.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
+import Logo from './components/Logo.jsx'
 import { Select } from './ds/pumpit/components/forms/Select.jsx'
 import { Tag } from './ds/pumpit/components/core/Tag.jsx'
 import { Icon } from './ds/pumpit/components/core/Icon.jsx'
@@ -163,7 +164,7 @@ function Shell({ children }) {
     <Viewport>
       <div className="pi-app">
         <aside className="pi-side" aria-label="Navigation principale">
-          <img className="pi-side-logo" src="/brand/pumpit-logo-inverse.png" alt="PumpIT" />
+          <Logo variant="inverse" className="pi-side-logo" />
           <nav className="pi-side-scroll">
             {spaces.map(s => (
               <div key={s.key}>
@@ -194,7 +195,7 @@ function Shell({ children }) {
 
         <div className="pi-main">
           <div className="pi-mobile-brand">
-            <img src="/brand/pumpit-logo-inverse.png" alt="PumpIT" />
+            <Logo variant="inverse" />
             <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               {isAgent && <Link to="/admin" className="pi-ghost-dark" title="Back-office" aria-label="Back-office"><Icon name="activity" size={18} /></Link>}
               <span className="pi-avatar" aria-hidden="true" style={{ width: 30, height: 30, fontSize: 13 }}>{initial}</span>
@@ -246,7 +247,7 @@ function PendingApproval() {
   const { session, profile, signOut } = useAuth()
   return (
     <div className="center" style={{ flexDirection: 'column', gap: 'var(--sp-5)', textAlign: 'center', padding: 'var(--sp-6)' }}>
-      <img src="/brand/pumpit-logo-principal.png" alt="PumpIT" style={{ height: 40, width: 'auto' }} />
+      <Logo variant="principal" style={{ height: 40, width: 'auto' }} />
       <h2 style={{ fontSize: 24 }}>Compte en attente de validation</h2>
       <p style={{ font: '400 15px/1.55 var(--font-ui)', color: 'var(--text-secondary)', maxWidth: 440, margin: 0 }}>
         {profile?.organisation_id === null
@@ -266,7 +267,7 @@ function Suspended() {
   const finEssai = abonnement?.motif === 'essai'
   return (
     <div className="center" style={{ flexDirection: 'column', gap: 'var(--sp-5)', textAlign: 'center', padding: 'var(--sp-6)' }}>
-      <img src="/brand/pumpit-logo-principal.png" alt="PumpIT" style={{ height: 40, width: 'auto' }} />
+      <Logo variant="principal" style={{ height: 40, width: 'auto' }} />
       <h2 style={{ fontSize: 24 }}>{finEssai ? 'Essai terminé' : 'Accès suspendu'}</h2>
       <p style={{ font: '400 15px/1.55 var(--font-ui)', color: 'var(--text-secondary)', maxWidth: 460, margin: 0 }}>
         {finEssai

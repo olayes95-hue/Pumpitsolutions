@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, NavLink, Link, useLocation, useNavigate } from
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth.jsx'
 import ErrorBoundary from '../components/ErrorBoundary.jsx'
+import Logo from '../components/Logo.jsx'
 import { Icon } from '../ds/pumpit/components/core/Icon.jsx'
 import { Viewport } from '../ds/pumpit/components/core/Viewport.jsx'
 
@@ -83,7 +84,7 @@ export default function AdminApp() {
     <Viewport>
       <div className="pi-app">
         <aside className="pi-side" aria-label="Navigation du back-office">
-          <img className="pi-side-logo" src="/brand/pumpit-logo-inverse.png" alt="PumpIT" style={{ marginBottom: 'var(--sp-2)' }} />
+          <Logo variant="inverse" className="pi-side-logo" style={{ marginBottom: 'var(--sp-2)' }} />
           <div style={{ margin: '0 var(--sp-3) var(--sp-5)' }}><span className="pi-bo-tag">Back-office</span></div>
           <nav className="pi-side-scroll">
             {nav_.map(n => (
@@ -110,7 +111,7 @@ export default function AdminApp() {
         <div className="pi-main">
           <div className="pi-mobile-brand">
             <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)' }}>
-              <img src="/brand/pumpit-logo-inverse.png" alt="PumpIT" /><span className="pi-bo-tag">Back-office</span>
+              <Logo variant="inverse" /><span className="pi-bo-tag">Back-office</span>
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               {organisation && <Link to="/" className="pi-ghost-dark" title="Ouvrir l'application" aria-label="Ouvrir l'application"><Icon name="external-link" size={18} /></Link>}

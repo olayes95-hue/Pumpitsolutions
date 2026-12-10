@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { fcfa, frDate } from '../lib/format'
+import Logo from './Logo.jsx'
 
 // Facture A4 selon la charte (papeterie). Rendue hors de l'application, visible à
 // l'impression uniquement : `window.print()` propose l'impression ou l'enregistrement en PDF.
@@ -21,7 +22,7 @@ export default function FactureSheet({ facture, client, emetteur, onDone }) {
     <div className="pi-print-sheet">
       <div className="pi-facture">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 24 }}>
-          <img src="/brand/pumpit-logo-principal.png" alt="PumpIT" style={{ height: 44, width: 'auto' }} />
+          <Logo variant="principal" style={{ height: 44, width: 'auto' }} />
           <div style={{ textAlign: 'right' }}>
             <h1>FACTURE</h1>
             <div style={{ marginTop: 6 }}>N° {facture.numero} · {frDate(facture.date_emission)}</div>

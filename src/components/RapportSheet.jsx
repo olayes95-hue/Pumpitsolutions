@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { fcfa, frDate } from '../lib/format'
+import Logo from './Logo.jsx'
 
 // Rapport mensuel A4 imprimable, même mécanisme que FactureSheet.jsx : rendu hors de
 // l'application (portail), visible uniquement à l'impression — window.print() propose
@@ -27,7 +28,7 @@ export default function RapportSheet({ rapport, station, onDone }) {
     <div className="pi-print-sheet">
       <div className="pi-rapport">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 24 }}>
-          <img src="/brand/pumpit-logo-principal.png" alt="PumpIT" style={{ height: 40, width: 'auto' }} />
+          <Logo variant="principal" style={{ height: 40, width: 'auto' }} />
           <div style={{ textAlign: 'right' }}>
             <h1>RAPPORT MENSUEL</h1>
             <div style={{ marginTop: 6 }}>{station?.nom || 'Station'} — {r.moisLabel}</div>

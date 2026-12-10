@@ -7,6 +7,7 @@ import { Button } from '../ds/pumpit/components/core/Button.jsx'
 import { Field } from '../ds/pumpit/components/forms/Field.jsx'
 import { Input } from '../ds/pumpit/components/forms/Input.jsx'
 import { AlertBanner } from '../ds/pumpit/components/feedback/AlertBanner.jsx'
+import Logo from '../components/Logo.jsx'
 
 // Affiché à la place de toute l'app quand une session "recovery" est détectée (lien reçu
 // par email, voir lib/auth.jsx) — jamais un écran accessible autrement.
@@ -37,7 +38,7 @@ export default function ResetPassword() {
     <Viewport>
       <div className="pi-auth">
         <div className="pi-auth-brand">
-          <img src="/brand/pumpit-logo-inverse.png" alt="PumpIT" />
+          <Logo variant="inverse" />
           <div>
             <p className="slogan">Pilotez votre station, où que vous soyez.</p>
           </div>
