@@ -118,7 +118,7 @@ export default function Submit() {
   const [gazConsigne, setGazConsigne] = useState({})
   const [gazRetours, setGazRetours] = useState({})
   const [lubTheorique, setLubTheorique] = useState({})   // {nom: stock_theorique} — v_stock_theorique, pour l'écart en direct
-  const [bonsRestant, setBonsRestant] = useState(null)    // v_latest_stock.bons_restant — préremplit "Total des bons en cours", voir load()
+  const [veilleBonCumul, setVeilleBonCumul] = useState(null)   // dernier total_bon_cumul déclaré avant `date` — voir le useEffect de préremplissage plus bas
   // Gaz en dépôt-vente (promo, migration_v149) : même mécanique que lubrifiant (produits
   // dynamiques, catégorie 'gaz_promo', stock déclaré en jsonb) — stock séparé du gaz normal.
   const [gazPromoTypes, setGazPromoTypes] = useState([])
@@ -218,11 +218,15 @@ export default function Submit() {
   useEffect(() => { supabase.from('expense_categories').select('*').eq('actif', true).order('ordre').then(({ data }) => setExpenseCategories(data || [])) }, [])
   useEffect(() => { if (!stationId || !has('clients_credit')) return; supabase.from('clients').select('id,nom').eq('station_id', stationId).eq('actif', true).order('nom').then(({ data }) => setClients(data || [])) }, [stationId])
   useEffect(() => { if (!stationId) return; supabase.from('v_stock_theorique').select('produit, stock_theorique').eq('station_id', stationId).eq('categorie', 'lubrifiant').then(({ data }) => { const m = {}; (data || []).forEach(r => m[r.produit] = N(r.stock_theorique)); setLubTheorique(m) }) }, [stationId])
-  // Même source que la suggestion bons/chèque d'Orders.jsx — sert uniquement à préremplir
-  // "Total des bons en cours" pour le jour courant (voir load() : jamais pour un jour passé,
-  // bons_restant est un solde EN CE MOMENT, pas un historique par jour). Le gérant reste libre
-  // de corriger la valeur proposée — jamais verrouillée, jamais réécrite après coup.
-  useEffect(() => { if (!stationId) return; supabase.from('v_latest_stock').select('bons_restant').eq('station_id', stationId).maybeSingle().then(({ data }) => setBonsRestant(data?.bons_restant ?? null)) }, [stationId])
+  // Dernier total_bon_cumul déclaré AVANT `date` (pas forcément hier — le dernier jour
+  // réellement saisi, pour rester correct même après un jour sans saisie) — sert à préremplir
+  // "Total des bons en cours" : voir le useEffect plus bas (veilleBonCumul + ventes à bon du jour).
+  useEffect(() => {
+    if (!stationId) return
+    supabase.from('daily_reports').select('total_bon_cumul').eq('station_id', stationId).lt('report_date', date)
+      .not('total_bon_cumul', 'is', null).order('report_date', { ascending: false }).limit(1).maybeSingle()
+      .then(({ data }) => setVeilleBonCumul(data?.total_bon_cumul ?? null))
+  }, [stationId, date])
   useEffect(() => { if (stationId) load(date) }, [date, stationId])
 
   // Index compteur MATIN du dernier jour saisi avant `date` — sert de garde-fou
@@ -401,12 +405,7 @@ export default function Submit() {
       setCarburantExtra(draft.carburantExtra || {})
       setGazEspeceTouched(false); setLubEspeceTouched(false); setGazPromoEspeceTouched(false)
     } else {
-      // Préremplissage de "Total des bons en cours" — seulement pour aujourd'hui : bons_restant
-      // est un solde EN CE MOMENT, pas un historique par jour (voir migration_v213), donc le
-      // proposer pour un jour passé non encore saisi serait trompeur. Reste une simple
-      // suggestion : le champ reste un Input normal, corrigeable librement par le gérant.
-      const totalBonCumulPrerempli = d === today() && bonsRestant != null ? formatThousands(String(bonsRestant)) : ''
-      setF({ ...EMPTY, ess_pu: settings.essence_pv, gas_pu: settings.gasoil_pv, total_bon_cumul: totalBonCumulPrerempli }); setLub({}); setLubVendu({})
+      setF({ ...EMPTY, ess_pu: settings.essence_pv, gas_pu: settings.gasoil_pv }); setLub({}); setLubVendu({})
       setGazPromoStock({}); setGazPromoVendu({})
       setCarburantExtra({})
       setGazEspeceTouched(false); setLubEspeceTouched(false); setGazPromoEspeceTouched(false)
@@ -665,6 +664,14 @@ export default function Submit() {
     if (essCompteur != null && f.ess_litres === '') set('ess_litres', String(essCompteur))
     if (gasCompteur != null && f.gas_litres === '') set('gas_litres', String(gasCompteur))
   }, [essCompteur, gasCompteur])
+  // Préremplit "Total des bons en cours" avec veille + ventes à bon déclarées aujourd'hui —
+  // suit la saisie d'ess_bon/gas_bon tant que le champ reste vide (comme ess_litres/essCompteur
+  // ci-dessus), jamais après : dès que le gérant y tape quoi que ce soit, cet effet s'arrête
+  // définitivement pour cette saisie (f.total_bon_cumul n'est plus '').
+  const bonCumulSuggere = veilleBonCumul != null ? N(veilleBonCumul) + N(f.ess_bon) + N(f.gas_bon) : null
+  useEffect(() => {
+    if (bonCumulSuggere != null && f.total_bon_cumul === '') set('total_bon_cumul', formatThousands(String(bonCumulSuggere)))
+  }, [bonCumulSuggere])
   useEffect(() => {
     if (!showVenduLubGaz || gazEspeceTouched) return
     set('gaz_espece', gazEspeceCalc ? formatThousands(String(Math.round(gazEspeceCalc))) : '0')
@@ -1520,7 +1527,7 @@ export default function Submit() {
               {Math.abs(lubEspeceCalc - N(f.lubrifiant_espece)) > 1 ? ` (écart ${Math.round(N(f.lubrifiant_espece) - lubEspeceCalc).toLocaleString('fr-FR')} F)` : ' ✓'}
             </p>
           )}
-          <Field label="Total des bons en cours (cumul)" hint="Proposé à partir du solde connu — à corriger si le chiffre réel diffère." style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...numProps('total_bon_cumul')} /></Field>
+          <Field label="Total des bons en cours (cumul)" hint="Proposé : veille + ventes à bon du jour — à corriger si le chiffre réel diffère." style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...numProps('total_bon_cumul')} /></Field>
         </Panel>}
 
         <Panel sectionRef={apresmidiMetersRef}>
