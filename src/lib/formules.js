@@ -72,6 +72,7 @@ export function etatContrat(profile, aujourdhui, seuilJours = 30) {
 const ALERTES_COMPLETES = new Set([
   'ECART_COMPTEUR', 'ECART_STOCK', 'PERTE_LIVRAISON', 'BONS_INEXPLIQUES',
   'ECART_INVENTAIRE', 'DONNEES_INCOHERENTES', 'DEPENSE_NON_JUSTIFIEE',
+  'ECART_PAIEMENT_CARBURANT',
 ])
 
 // `has` = la fonction has() fournie par useAuth().

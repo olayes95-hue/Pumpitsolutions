@@ -15,6 +15,7 @@ export const ALERT_TONES = {
   ECART_STOCK: { label: 'Écart de cuve (coulage ?)', tone: 'alarm' },
   PERTE_LIVRAISON: { label: 'Perte livraison > 5%', tone: 'alarm' },
   BONS_INEXPLIQUES: { label: 'Bons disparus (inexpliqué)', tone: 'alarm' },
+  ECART_PAIEMENT_CARBURANT: { label: 'Paiement carburant ≠ litres déclarés', tone: 'warn' },
   ECART_INVENTAIRE: { label: "Écart d'inventaire", tone: 'alarm' },
   POINT_MANQUANT: { label: 'Point du jour manquant', tone: 'info' },
 }
