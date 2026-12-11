@@ -118,6 +118,7 @@ export default function Submit() {
   const [gazConsigne, setGazConsigne] = useState({})
   const [gazRetours, setGazRetours] = useState({})
   const [lubTheorique, setLubTheorique] = useState({})   // {nom: stock_theorique} — v_stock_theorique, pour l'écart en direct
+  const [bonsRestant, setBonsRestant] = useState(null)    // v_latest_stock.bons_restant — préremplit "Total des bons en cours", voir load()
   // Gaz en dépôt-vente (promo, migration_v149) : même mécanique que lubrifiant (produits
   // dynamiques, catégorie 'gaz_promo', stock déclaré en jsonb) — stock séparé du gaz normal.
   const [gazPromoTypes, setGazPromoTypes] = useState([])
@@ -217,6 +218,11 @@ export default function Submit() {
   useEffect(() => { supabase.from('expense_categories').select('*').eq('actif', true).order('ordre').then(({ data }) => setExpenseCategories(data || [])) }, [])
   useEffect(() => { if (!stationId || !has('clients_credit')) return; supabase.from('clients').select('id,nom').eq('station_id', stationId).eq('actif', true).order('nom').then(({ data }) => setClients(data || [])) }, [stationId])
   useEffect(() => { if (!stationId) return; supabase.from('v_stock_theorique').select('produit, stock_theorique').eq('station_id', stationId).eq('categorie', 'lubrifiant').then(({ data }) => { const m = {}; (data || []).forEach(r => m[r.produit] = N(r.stock_theorique)); setLubTheorique(m) }) }, [stationId])
+  // Même source que la suggestion bons/chèque d'Orders.jsx — sert uniquement à préremplir
+  // "Total des bons en cours" pour le jour courant (voir load() : jamais pour un jour passé,
+  // bons_restant est un solde EN CE MOMENT, pas un historique par jour). Le gérant reste libre
+  // de corriger la valeur proposée — jamais verrouillée, jamais réécrite après coup.
+  useEffect(() => { if (!stationId) return; supabase.from('v_latest_stock').select('bons_restant').eq('station_id', stationId).maybeSingle().then(({ data }) => setBonsRestant(data?.bons_restant ?? null)) }, [stationId])
   useEffect(() => { if (stationId) load(date) }, [date, stationId])
 
   // Index compteur MATIN du dernier jour saisi avant `date` — sert de garde-fou
@@ -395,7 +401,12 @@ export default function Submit() {
       setCarburantExtra(draft.carburantExtra || {})
       setGazEspeceTouched(false); setLubEspeceTouched(false); setGazPromoEspeceTouched(false)
     } else {
-      setF({ ...EMPTY, ess_pu: settings.essence_pv, gas_pu: settings.gasoil_pv }); setLub({}); setLubVendu({})
+      // Préremplissage de "Total des bons en cours" — seulement pour aujourd'hui : bons_restant
+      // est un solde EN CE MOMENT, pas un historique par jour (voir migration_v213), donc le
+      // proposer pour un jour passé non encore saisi serait trompeur. Reste une simple
+      // suggestion : le champ reste un Input normal, corrigeable librement par le gérant.
+      const totalBonCumulPrerempli = d === today() && bonsRestant != null ? formatThousands(String(bonsRestant)) : ''
+      setF({ ...EMPTY, ess_pu: settings.essence_pv, gas_pu: settings.gasoil_pv, total_bon_cumul: totalBonCumulPrerempli }); setLub({}); setLubVendu({})
       setGazPromoStock({}); setGazPromoVendu({})
       setCarburantExtra({})
       setGazEspeceTouched(false); setLubEspeceTouched(false); setGazPromoEspeceTouched(false)
@@ -1509,7 +1520,7 @@ export default function Submit() {
               {Math.abs(lubEspeceCalc - N(f.lubrifiant_espece)) > 1 ? ` (écart ${Math.round(N(f.lubrifiant_espece) - lubEspeceCalc).toLocaleString('fr-FR')} F)` : ' ✓'}
             </p>
           )}
-          <Field label="Total des bons en cours (cumul)" style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...numProps('total_bon_cumul')} /></Field>
+          <Field label="Total des bons en cours (cumul)" hint="Proposé à partir du solde connu — à corriger si le chiffre réel diffère." style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...numProps('total_bon_cumul')} /></Field>
         </Panel>}
 
         <Panel sectionRef={apresmidiMetersRef}>
