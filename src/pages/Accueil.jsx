@@ -344,10 +344,10 @@ export default function Accueil() {
         if (!ok.length) { setResultatHisto(null); return }
         const parMois = {}
         for (const r of ok) for (const row of r.data) {
-          const p = parMois[row.mois] || (parMois[row.mois] = { mois: row.mois, resultat: 0 })
-          p.resultat += N(row.resultat)
+          const p = parMois[row.mois] || (parMois[row.mois] = { mois: row.mois, resultat: 0, produits: 0, charges: 0 })
+          p.resultat += N(row.resultat); p.produits += N(row.produits); p.charges += N(row.charges)
         }
-        setResultatHisto(fenetre12Mois.map(m => parMois[m] || { mois: m, resultat: 0 }))
+        setResultatHisto(fenetre12Mois.map(m => parMois[m] || { mois: m, resultat: 0, produits: 0, charges: 0 }))
       })
   }, [stationIdsKey, fenetre12From])
 
@@ -645,7 +645,24 @@ export default function Accueil() {
           </Panel>
         )}
 
-        <Panel bodyStyle={{ display: 'none' }} actions={
+        {resultatHisto && (
+          <Panel title="Produits & charges" meta="12 derniers mois — d'où vient le résultat ci-dessus">
+            <div style={{ width: '100%', height: 220 }}>
+              <ResponsiveContainer>
+                <LineChart data={resultatHisto} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <XAxis dataKey="mois" fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} />
+                  <YAxis fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} width={64} tickFormatter={v => fcfa(v)} />
+                  <Tooltip formatter={v => fcfa(v)} contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }} />
+                  <Legend wrapperStyle={{ font: '13px var(--font-ui)' }} />
+                  <Line type="monotone" dataKey="produits" name="Produits" stroke="var(--vert-pump)" strokeWidth={2.5} dot={{ r: 4, fill: 'var(--vert-pump)' }} activeDot={{ r: 6 }} />
+                  <Line type="monotone" dataKey="charges" name="Charges" stroke="var(--rouge)" strokeWidth={2.5} dot={{ r: 4, fill: 'var(--rouge)' }} activeDot={{ r: 6 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </Panel>
+        )}
+
+        <Panel title="Période pour le résumé et les répartitions ci-dessous" bodyStyle={{ display: 'none' }} actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-3)', paddingBottom: 'var(--gutter-panel)' }}>
             <PeriodPicker multiple={false} years={year === 'all' ? [] : [year]} months={month === 'all' ? [] : [month]}
               setYears={ys => setYear(ys[0] || 'all')} setMonths={ms => setMonth(ms[0] || 'all')} availableYears={years} />
@@ -653,6 +670,9 @@ export default function Accueil() {
             <Tag>{sum('jours')} jour(s)</Tag>
           </div>
         } />
+        <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: '0 0 var(--sp-2)' }}>
+          Ce sélecteur ne change que le résumé, les répartitions et le détail par produit ci-dessous — le RÉSULTAT et les graphiques d'évolution plus bas restent toujours sur les 12 derniers mois.
+        </p>
 
         <SectionLabel>Résumé de la période</SectionLabel>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--sp-4)' }}>
