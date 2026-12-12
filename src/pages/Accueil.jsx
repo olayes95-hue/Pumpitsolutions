@@ -118,6 +118,7 @@ export default function Accueil() {
   const [month, setMonth] = useState(td.slice(5, 7))
   const [openRecon, setOpenRecon] = useState(false)
   const [polePeriod, setPolePeriod] = useState({ dr: [], exp: [], sup: [], lub: [] })
+  const [manqueParMois, setManqueParMois] = useState({})   // {mois: manque} — pour "Réconciliation versements", voir l'effet dédié plus bas
   const [charges, setCharges] = useState([])
   const [gazPrices, setGazPrices] = useState({})
   const [lubPrices, setLubPrices] = useState({})
@@ -271,6 +272,47 @@ export default function Accueil() {
     })()
   }, [stationIdsKey, year, month])
 
+  // "Réconciliation versements (par mois)" doit suivre les vraies périodes de versement, pas une
+  // simple comparaison espèces/versé par mois calendaire — un versement clôturé le 1er du mois
+  // suivant couvre des espèces du mois précédent, donnant à tort 0% de couverture ce mois-là et
+  // >100% le mois suivant (signalé par l'utilisateur, vérifié faux sur des données réelles). Même
+  // calcul période par période que "Manque à verser par pôle" (Aujourd'hui), mais regroupé par
+  // mois du jour considéré plutôt que figé sur un seul mois sélectionné.
+  useEffect(() => {
+    if (!stationIdsActifs.length) return
+    const { from, to } = periodBounds(year, month)
+    ;(async () => {
+      const [recon, exp] = await Promise.all([
+        supabase.from('v_pole_recon_jour').select('*').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to),
+        supabase.from('expenses').select('report_date,categorie,montant,non_cash,poles').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to),
+      ])
+      const manqueByMoisPole = {}
+      const ensure = (m) => manqueByMoisPole[m] || (manqueByMoisPole[m] = { carburant: 0, gaz_lub: 0, superette: 0 })
+      for (const g of (recon.data || [])) {
+        const m = g.report_date.slice(0, 7)
+        if (!['carburant', 'gaz_lub', 'superette'].includes(g.pole_groupe)) continue
+        const slot = ensure(m)
+        if (N(g.nb_cloture) > 0 && g.recette_cloture != null) slot[g.pole_groupe] += N(g.recette_cloture) - N(g.verse)
+        else if (!g.couvert) slot[g.pole_groupe] += N(g.espece)
+      }
+      for (const e of (exp.data || [])) {
+        if (e.non_cash) continue
+        const m = (e.report_date || '').slice(0, 7)
+        const slot = ensure(m)
+        if (Array.isArray(e.poles) && e.poles.length > 0) {
+          for (const po of e.poles) {
+            const g = po.pole === 'carburant' ? 'carburant' : (['gaz', 'lubrifiant', 'gaz_lubrifiant'].includes(po.pole) ? 'gaz_lub' : 'superette')
+            slot[g] -= N(po.montant)
+          }
+        } else if (String(e.categorie || '').toUpperCase() === 'SUPERETTE') slot.superette -= N(e.montant)
+        else slot.carburant -= N(e.montant)
+      }
+      const totaux = {}
+      for (const [m, p] of Object.entries(manqueByMoisPole)) totaux[m] = p.carburant + p.gaz_lub + p.superette
+      setManqueParMois(totaux)
+    })()
+  }, [stationIdsKey, year, month])
+
   const years = useMemo(() => [...new Set([...months.map(m => m.mois.slice(0, 4)), td.slice(0, 4)])].sort(), [months])
   const gazEtatsAgg = useMemo(() => {
     if (!vueConsolidee) return gazEtats
@@ -363,8 +405,8 @@ export default function Accueil() {
     { key: 'mois', header: 'Mois' },
     { key: 'esp', header: 'Espèces', numeric: true, align: 'right', render: m => fcfa(N(m.recettes_especes)) },
     { key: 'ver', header: 'Versé', numeric: true, align: 'right', render: m => fcfa(N(m.total_verse)) },
-    { key: 'ecart', header: 'Écart', numeric: true, align: 'right', render: m => { const ec = N(m.recettes_especes) - N(m.total_verse); return <span style={{ color: ec > 0.5 ? 'var(--state-alarm)' : 'var(--text-body)' }}>{fcfa(ec)}</span> } },
-    { key: 'couv', header: 'Couv.', numeric: true, align: 'right', render: m => { const esp = N(m.recettes_especes), ver = N(m.total_verse); const cov = esp ? Math.round(100 * ver / esp) : 0; return <span style={{ color: cov >= 90 ? 'var(--state-ok)' : cov >= 60 ? 'var(--state-warn)' : 'var(--state-alarm)' }}>{cov}%</span> } },
+    { key: 'ecart', header: 'Écart', numeric: true, align: 'right', render: m => { const ec = N(manqueParMois[m.mois]); return <span title="Manque réel, en suivant chaque période de versement (pas une simple différence espèces − versé du mois calendaire)" style={{ color: ec > 0.5 ? 'var(--state-alarm)' : 'var(--text-body)' }}>{fcfa(ec)}</span> } },
+    { key: 'couv', header: 'Couv.', numeric: true, align: 'right', render: m => { const esp = N(m.recettes_especes), ec = N(manqueParMois[m.mois]); const cov = esp ? Math.round(100 * (esp - ec) / esp) : 0; return <span style={{ color: cov >= 90 ? 'var(--state-ok)' : cov >= 60 ? 'var(--state-warn)' : 'var(--state-alarm)' }}>{cov}%</span> } },
   ]
 
   // ----- "Aujourd'hui" : dérivés -----
