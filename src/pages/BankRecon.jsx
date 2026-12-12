@@ -365,11 +365,16 @@ export default function BankRecon() {
     { key: 'manuel', header: '', render: m => m.bank[matchFieldOf(matchCfg)] ? <Button size="sm" onClick={() => dissocier(m.bank)}>Dissocier</Button> : null },
   ]
 
-  const bordereauxRows = useMemo(() => deposits.filter(d => d.photo_path), [deposits])
+  // Une photo vérifiée depuis plus de 30 jours est purgée du Storage (politique de
+  // conservation, migration_v218/purge-bordereaux-verifies) — la ligne reste visible
+  // (photo_purgee_le garde la trace), seule la vignette change.
+  const bordereauxRows = useMemo(() => deposits.filter(d => d.photo_path || d.photo_purgee_le), [deposits])
   const bordereauxVerifies = bordereauxRows.filter(r => r.verifie).length
   const bordereauxShown = bordereauxOnlyUnverified ? bordereauxRows.filter(r => !r.verifie) : bordereauxRows
   const bordereauxColumns = [
-    { key: 'photo', header: 'Photo', render: r => <PhotoImage path={r.photo_path} size={64} /> },
+    { key: 'photo', header: 'Photo', render: r => r.photo_path
+      ? <PhotoImage path={r.photo_path} size={64} />
+      : <span style={{ font: '400 12px/1.3 var(--font-ui)', color: 'var(--text-muted)' }}>Supprimée ({frDate(r.photo_purgee_le?.slice(0, 10))})</span> },
     { key: 'date', header: 'Date', render: r => (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span>{frDate(r.deposit_date || r.report_date)}</span>
