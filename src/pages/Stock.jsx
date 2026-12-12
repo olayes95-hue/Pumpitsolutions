@@ -79,7 +79,6 @@ export default function Stock() {
   const [theorique, setTheorique] = useState([])
   const [snapshots, setSnapshots] = useState([])
   const [products, setProducts] = useState([])
-  const [histProduit, setHistProduit] = useState('')
   const [action, setAction] = useState(null)   // null | 'entree' | 'ajustement'
   const [nm, setNm] = useState(blank('entree'))
   const [fYears, setFYears] = useState([String(today().slice(0, 4))])
@@ -88,9 +87,7 @@ export default function Stock() {
   const [catTab, setCatTab] = useState('gaz')   // onglet de catégorie actif (Gaz / Lubrifiant / Supérette) — regroupe toutes les infos de cette catégorie
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-  const [sortiesPage, setSortiesPage] = useState(1)
-  const [histPage, setHistPage] = useState(1)
-  const [journalPage, setJournalPage] = useState(1)
+  const [journalPage, setJournalPage] = useState(1)   // pagine aussi l'historique unifié (journal + sorties déduites + déclarations)
   const [stockPage, setStockPage] = useState(1)
   const [stockSearch, setStockSearch] = useState('')
   // Inventaire complet (plusieurs produits à la fois) — demande utilisateur : saisir "Corriger
@@ -109,7 +106,7 @@ export default function Stock() {
   // Products.jsx > "Produits à valider") et le directeur est notifié (table `notifications`).
   const [inventaireNouveau, setInventaireNouveau] = useState(null)   // null | objet brouillon
   const [inventaireCreateBusy, setInventaireCreateBusy] = useState(false)
-  useEffect(() => { setSortiesPage(1); setHistPage(1); setJournalPage(1); setStockPage(1); setStockSearch('') }, [catTab])
+  useEffect(() => { setJournalPage(1); setStockPage(1); setStockSearch('') }, [catTab])
 
   function openAction(action, overrides) { setNm({ ...blank(action), ...overrides }); setAction(action); setErr('') }
   function blank(action) {
@@ -292,16 +289,17 @@ export default function Stock() {
   const ecartRows = useMemo(() => theorique
     .filter(t => t.categorie === 'lubrifiant')
     .map(t => ({ ...t, ecart: N(t.stock_declare) - N(t.stock_theorique) })), [theorique])
+  const ecartsAJustifier = useMemo(() => ecartRows.filter(r => Math.abs(r.ecart) >= 0.5), [ecartRows])
 
   const REGUL_SOURCES = ['casse', 'perte', 'consommation_interne', 'retour_fournisseur', 'retour_client', 'vente', 'correction_inventaire']
   const histRows = useMemo(() => snapshots
-    .filter(s => s.categorie === 'lubrifiant' && (!histProduit || s.produit === histProduit))
+    .filter(s => s.categorie === 'lubrifiant')
     .map(s => {
       const regularisations = mvts.filter(m => m.categorie === s.categorie && m.produit === s.produit && m.date_mouvement === s.report_date && REGUL_SOURCES.includes(m.source)).length
       const cur = theorique.find(t => t.categorie === s.categorie && t.produit === s.produit)
       const isLatest = cur && cur.date_declare === s.report_date
       return { ...s, id: s.id, regularisations, ecartFinal: isLatest ? N(cur.stock_declare) - N(cur.stock_theorique) : null }
-    }), [snapshots, mvts, theorique, histProduit])
+    }), [snapshots, mvts, theorique])
 
   const ecartColumns = [
     { key: 'produit', header: 'Produit' },
@@ -315,16 +313,6 @@ export default function Stock() {
     ) : null },
   ]
 
-
-  const histColumns = [
-    { key: 'report_date', header: 'Date', render: s => frDate(s.report_date) },
-    { key: 'produit', header: 'Produit' },
-    { key: 'stock_theorique_a_la_declaration', header: 'Théorique', numeric: true, align: 'right', muted: true, render: s => N(s.stock_theorique_a_la_declaration) },
-    { key: 'stock_declare', header: 'Déclaré', numeric: true, align: 'right', render: s => N(s.stock_declare) },
-    { key: 'ecart_initial', header: 'Écart initial', numeric: true, align: 'right', render: s => <span style={{ color: Math.abs(N(s.ecart_initial)) < 0.5 ? 'var(--state-ok)' : 'var(--state-alarm)' }}>{N(s.ecart_initial) > 0 ? '+' : ''}{N(s.ecart_initial)}</span> },
-    { key: 'regularisations', header: 'Mvts régul.', numeric: true, align: 'right', muted: true, render: s => s.regularisations || '—' },
-    { key: 'ecartFinal', header: 'Écart final', numeric: true, align: 'right', render: s => s.ecartFinal == null ? <span style={{ color: 'var(--text-muted)' }}>figé</span> : <span style={{ fontWeight: 600, color: Math.abs(s.ecartFinal) < 0.5 ? 'var(--state-ok)' : 'var(--state-alarm)' }}>{s.ecartFinal > 0 ? '+' : ''}{s.ecartFinal}</span> },
-  ]
 
   const productColumns = (cat) => [
     { key: 'produit', header: 'Produit' },
@@ -342,15 +330,6 @@ export default function Stock() {
       </div>
     } },
     { key: 'seuil', header: 'Seuil', numeric: true, align: 'right', muted: true, render: s => { const pr = products.find(p => p.categorie === cat && p.nom === s.produit); return pr ? N(pr.seuil) : '—' } },
-  ]
-
-  const sortieColumns = [
-    { key: 'report_date', header: 'Date', render: s => frDate(s.report_date) },
-    { key: 'produit', header: 'Produit' },
-    { key: 'stock_veille', header: 'Veille', numeric: true, align: 'right', muted: true, render: s => N(s.stock_veille) },
-    { key: 'entrees', header: 'Entrées', numeric: true, align: 'right', muted: true, render: s => N(s.entrees) },
-    { key: 'stock_jour', header: 'Jour', numeric: true, align: 'right', muted: true, render: s => N(s.stock_jour) },
-    { key: 'sortie_deduite', header: 'Sortie déduite', numeric: true, align: 'right', render: s => <span style={{ fontWeight: 600, color: N(s.sortie_deduite) < 0 ? 'var(--state-alarm)' : 'inherit' }}>{N(s.sortie_deduite)}</span> },
   ]
 
   const journalColumns = [
@@ -373,6 +352,26 @@ export default function Stock() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-6)' }}>
       {msg && <AlertBanner tone="ok" title="Succès">{msg}</AlertBanner>}
       {err && <AlertBanner tone="alarm" title="Erreur">{err}</AlertBanner>}
+
+      {/* ===== À FAIRE — ce qui réclame une action, avant même les boutons pour agir
+          (demande explicite de l'utilisateur : voir d'abord ce qui est urgent). ===== */}
+      {!isVendeuse && (lowStockItems.length > 0 || ecartsAJustifier.length > 0) && (
+        <Panel title="À faire" status="alarm">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+            {lowStockItems.length > 0 && (
+              <AlertBanner tone="alarm" title={`Stock bas — ${lowStockItems.length} produit${lowStockItems.length > 1 ? 's' : ''}`}>
+                {lowStockItems.map(s => `${s.produit} (${N(s.stock)}/${N(s.pr.seuil)})`).join(' · ')}
+              </AlertBanner>
+            )}
+            {ecartsAJustifier.length > 0 && (
+              <AlertBanner tone="alarm" title={`Écart lubrifiant à justifier — ${ecartsAJustifier.length} produit${ecartsAJustifier.length > 1 ? 's' : ''}`}
+                action={<Button size="sm" tone="alarm" onClick={() => { setCatTab('lubrifiant'); openAction('sortie', { categorie: 'lubrifiant', produit: ecartsAJustifier[0].produit }) }}>Expliquer</Button>}>
+                Stock déclaré ≠ stock théorique (mouvements enregistrés) : {ecartsAJustifier.map(r => `${r.produit} (${r.ecart > 0 ? '+' : ''}${r.ecart})`).join(' · ')}
+              </AlertBanner>
+            )}
+          </div>
+        </Panel>
+      )}
 
       {/* ===== ACTIONS GUIDÉES — tout le monde, en premier ===== */}
       <Panel title={isVendeuse ? 'Supérette' : 'Que voulez-vous faire ?'}>
@@ -661,48 +660,59 @@ export default function Stock() {
                 </div>
               )}
 
-              {catTab === 'lubrifiant' && isAdmin && snapshots.length > 0 && (
-                <div>
-                  <SectionLabel>Historique quotidien</SectionLabel>
-                  <div style={{ marginBottom: 'var(--sp-3)' }}>
-                    <Select size="sm" value={histProduit} onChange={e => setHistProduit(e.target.value)}
-                      options={[{ value: '', label: 'Tous les produits' }, ...products.filter(p => p.categorie === 'lubrifiant').map(p => ({ value: p.nom, label: p.nom }))]} />
+              {isAdmin ? (() => {
+                // Historique unifié : avant, 3 tableaux séparés (Journal des mouvements, Sorties
+                // déduites, Historique quotidien) qui se recoupaient — signalé par l'utilisateur
+                // comme des concepts trop proches, sans savoir lequel regarder. Une seule
+                // chronologie, un badge "Origine" par ligne pour dire d'où elle vient.
+                const matchProduit = (p) => !fProduit || (p || '').toLowerCase().includes(fProduit.toLowerCase())
+                const histoMouvements = jm.filter(m => matchProduit(m.produit)).map(m => ({
+                  id: 'm' + m.id, date: m.date_mouvement, produit: m.produit || '—',
+                  origine: m.source ? (STOCK_SOURCE_TONES[m.source]?.label || m.source) : (MOVEMENT_LABEL[m.type] || m.type),
+                  origineTone: STOCK_MOVEMENT_TONES[m.type] || 'idle',
+                  detail: m.note || '—',
+                  valeurAff: m.valeur != null ? fcfa(m.valeur) : N(m.quantite),
+                }))
+                const histoSorties = catTab !== 'superette' ? sortiesCat.filter(s => N(s.sortie_deduite) !== 0 && matchProduit(s.produit)).map((s, i) => ({
+                  id: 's' + i, date: s.report_date, produit: s.produit,
+                  origine: 'Vente/sortie déduite', origineTone: 'info',
+                  detail: `stock ${N(s.stock_veille)} → ${N(s.stock_jour)}${N(s.entrees) ? ` (+${N(s.entrees)} entrées)` : ''}`,
+                  valeurAff: N(s.sortie_deduite),
+                })) : []
+                const histoDeclarations = catTab === 'lubrifiant' ? histRows.filter(s => matchProduit(s.produit)).map(s => ({
+                  id: 'd' + s.id, date: s.report_date, produit: s.produit,
+                  origine: 'Déclaration du jour', origineTone: Math.abs(N(s.ecart_initial)) < 0.5 ? 'ok' : 'alarm',
+                  detail: `théorique ${N(s.stock_theorique_a_la_declaration)}, déclaré ${N(s.stock_declare)}${s.regularisations ? `, ${s.regularisations} mvt régul. depuis` : ''}`,
+                  valeurAff: N(s.ecart_initial) > 0 ? `+${N(s.ecart_initial)}` : N(s.ecart_initial),
+                })) : []
+                const historiqueRows = [...histoMouvements, ...histoSorties, ...histoDeclarations].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+                const historiqueColumns = [
+                  { key: 'date', header: 'Date', render: r => frDate(r.date) },
+                  { key: 'produit', header: 'Produit' },
+                  { key: 'origine', header: 'Origine', render: r => <Badge tone={r.origineTone}>{r.origine}</Badge> },
+                  { key: 'detail', header: 'Détail', render: r => <span style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)' }}>{r.detail}</span> },
+                  { key: 'valeur', header: 'Qté / Valeur', numeric: true, align: 'right', render: r => r.valeurAff },
+                  { key: 'actions', header: '', align: 'right', render: r => r.id.startsWith('m') ? <Button size="sm" tone="danger" onClick={() => delMvt(Number(r.id.slice(1)))}>✕</Button> : null },
+                ]
+                return (
+                  <div>
+                    <SectionLabel>Historique</SectionLabel>
+                    <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
+                      Toutes les lignes qui expliquent l'évolution du stock : saisies manuelles (livraisons, casse, correction...), ventes/sorties déduites automatiquement, et — pour le lubrifiant — la déclaration théorique/déclaré de chaque jour.
+                    </p>
+                    <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'center', marginBottom: 'var(--sp-3)' }}>
+                      <Input size="sm" value={fProduit} onChange={e => setFProduit(e.target.value)} placeholder="Rechercher un produit…" style={{ flex: '1 1 180px' }} />
+                      <PeriodPicker years={fYears} months={fMonths} setYears={setFYears} setMonths={setFMonths} availableYears={years} />
+                      {(fYears.length || fMonths.length || fProduit) && <Button size="sm" onClick={() => { setFYears([]); setFMonths([]); setFProduit('') }}>Réinit.</Button>}
+                      <Tag>Solde des saisies manuelles : {fcfa(totVal)}</Tag>
+                    </div>
+                    {historiqueRows.length ? (<>
+                      <DataTable columns={historiqueColumns} rows={pageSlice(historiqueRows, journalPage)} />
+                      <Pager page={journalPage} setPage={setJournalPage} total={historiqueRows.length} />
+                    </>) : <PanelEmpty icon="calendar-days" label="Rien sur cette période" />}
                   </div>
-                  {histRows.length ? (<>
-                    <DataTable columns={histColumns} rows={pageSlice(histRows, histPage)} />
-                    <Pager page={histPage} setPage={setHistPage} total={histRows.length} />
-                  </>) : <PanelEmpty icon="calendar-days" label="Aucune déclaration figée pour l'instant" />}
-                </div>
-              )}
-
-              {isAdmin && catTab !== 'superette' && (
-                <div>
-                  <SectionLabel>Sorties déduites (consommation)</SectionLabel>
-                  <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
-                    Sortie = stock déclaré la veille + entrées du jour − stock déclaré du jour. Négatif = entrée oubliée (à vérifier).
-                  </p>
-                  {sortiesCat.length ? (<>
-                    <DataTable columns={sortieColumns} rows={pageSlice(sortiesCat.map((s, i) => ({ ...s, id: i })), sortiesPage)} />
-                    <Pager page={sortiesPage} setPage={setSortiesPage} total={sortiesCat.length} />
-                  </>) : <PanelEmpty icon="package" label="Rien à afficher (il faut au moins deux relevés consécutifs)" />}
-                </div>
-              )}
-
-              {isAdmin ? (
-                <div>
-                  <SectionLabel>Journal des mouvements</SectionLabel>
-                  <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'center', marginBottom: 'var(--sp-3)' }}>
-                    <Input size="sm" value={fProduit} onChange={e => setFProduit(e.target.value)} placeholder="Rechercher un produit…" style={{ flex: '1 1 180px' }} />
-                    <PeriodPicker years={fYears} months={fMonths} setYears={setFYears} setMonths={setFMonths} availableYears={years} />
-                    {(fYears.length || fMonths.length || fProduit) && <Button size="sm" onClick={() => { setFYears([]); setFMonths([]); setFProduit('') }}>Réinit.</Button>}
-                    <Tag>Solde : {fcfa(totVal)}</Tag>
-                  </div>
-                  {jm.length ? (<>
-                    <DataTable columns={journalColumns} rows={pageSlice(jm, journalPage)} />
-                    <Pager page={journalPage} setPage={setJournalPage} total={jm.length} />
-                  </>) : <PanelEmpty icon="calendar-days" label="Aucun mouvement sur cette période" />}
-                </div>
-              ) : (
+                )
+              })() : (
                 <div>
                   <SectionLabel>Mes dernières entrées</SectionLabel>
                   {recent.length ? <DataTable columns={recentColumns} rows={recent} /> : <PanelEmpty icon="calendar-days" label="Rien enregistré pour l'instant" />}
