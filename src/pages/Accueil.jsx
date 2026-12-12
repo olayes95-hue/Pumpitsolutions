@@ -491,7 +491,8 @@ export default function Accueil() {
       {vue === 'aujourdhui' && peutAujourdhui && <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--sp-4)' }}>
           <Kpi label="Manque à verser (mois)" value={fcfa(manqueTotal)} status={manqueTotal > 0 ? 'alarm' : 'ok'} />
-          <Kpi label="Pertes carburant (mois)" value={pertes?.perte_na_montant ? fcfa(pertes.perte_na_montant) : fcfa(0)} status={N(pertes?.perte_na_montant) > 0 ? 'alarm' : 'ok'} sub={pertes?.perte_na_litres ? `${Math.round(N(pertes.perte_na_litres)).toLocaleString('fr-FR')} L hors seuil` : ''} />
+          <Kpi label="Pertes carburant (mois)" value={fcfa(N(pertes?.perte_montant))} status={N(pertes?.perte_na_montant) > 0 ? 'alarm' : 'ok'}
+            sub={N(pertes?.perte_na_montant) > 0 ? `dont ${fcfa(pertes.perte_na_montant)} hors seuil (${Math.round(N(pertes.perte_na_litres)).toLocaleString('fr-FR')} L)` : 'tout dans le seuil de tolérance'} />
           <Kpi label="Bons en cours" value={stock?.bons_restant != null ? fcfa(stock.bons_restant) : '—'}
             sub={N(stock?.bons_utilises_depuis) > 0 ? `dont ${fcfa(stock.bons_utilises_depuis)} engagés en commandes` : ''}
             status={stock?.bons_restant != null && stock.bons_restant < 0 ? 'alarm' : undefined} />
