@@ -68,9 +68,16 @@ export default function History() {
       // (1000 lignes) pouvait tronquer arbitrairement — des jours récents disparaissaient de
       // `recon`, retombant à tort sur l'affichage "en attente" (repli quand la ligne est absente).
       supabase.from('v_pole_recon_jour').select('*').eq('station_id', stationId).gte('report_date', CUTOFF).order('report_date', { ascending: false }).limit(1800),
-      supabase.from('attachments').select('report_date,categorie').eq('station_id', stationId).gte('report_date', CUTOFF),
-      supabase.from('expenses').select('report_date,montant,non_cash,photo_path').eq('station_id', stationId).gte('report_date', CUTOFF),
-      supabase.from('deposits').select('report_date,montant,photo_path').eq('station_id', stationId).gte('report_date', CUTOFF),
+      // Même piège que v_pole_recon_jour ci-dessus (tri+limite explicites obligatoires) : une
+      // station active accumule largement plus de 1000 photos sur ~20 mois (2452 pour une seule
+      // station réelle) — sans eux, la limite par défaut de l'API tronquait silencieusement cette
+      // requête, et comme l'ordre par défaut n'est pas chronologique, ça pouvait faire disparaître
+      // les photos des jours RÉCENTS — "Photos" marqué "Incomplet" même les jours où tout était
+      // bien pris, signalé par l'utilisateur.
+      supabase.from('attachments').select('report_date,categorie').eq('station_id', stationId).gte('report_date', CUTOFF).order('report_date', { ascending: false }).limit(10000),
+      // Même garde-fou par précaution (loin de 1000 lignes aujourd'hui, mais ça grossit avec le temps).
+      supabase.from('expenses').select('report_date,montant,non_cash,photo_path').eq('station_id', stationId).gte('report_date', CUTOFF).order('report_date', { ascending: false }).limit(10000),
+      supabase.from('deposits').select('report_date,montant,photo_path').eq('station_id', stationId).gte('report_date', CUTOFF).order('report_date', { ascending: false }).limit(10000),
       // "Jours avec écart" doit dire la même chose que l'écran Alertes, pas recalculer à sa façon
       // (régression trouvée : v_pole_recon_jour seul ignore la consolidation mensuelle du manque
       // à verser — un jour pouvait rester marqué "écart" ici alors que l'alerte correspondante a
