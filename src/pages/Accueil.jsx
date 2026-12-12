@@ -133,6 +133,7 @@ export default function Accueil() {
   const fenetre12To = lastDayOfMonth(fenetre12Mois[11])
   const [openRecon, setOpenRecon] = useState(true)
   const [polePeriod, setPolePeriod] = useState({ dr: [], exp: [], sup: [], lub: [] })
+  const [totAchats, setTotAchats] = useState(0)   // vrais achats réceptionnés (carburant + gaz/lub + supérette) sur la période — voir l'effet dédié
   const [manqueParMois, setManqueParMois] = useState({})   // {mois: manque} — pour "Réconciliation versements", voir l'effet dédié plus bas
   const [resultatHisto, setResultatHisto] = useState(null)   // null = pas (encore) chargé/accessible ; [] = chargé mais vide
   const [charges, setCharges] = useState([])
@@ -278,13 +279,27 @@ export default function Accueil() {
     if (!stationIdsActifs.length) return
     const { from, to } = periodBounds(year, month)
     ;(async () => {
-      const [dr, exp, sup, lub] = await Promise.all([
+      const [dr, exp, sup, lub, recCarb, recGazLub] = await Promise.all([
         supabase.from('daily_reports').select('ess_litres,ess_pu,ess_bon,ess_espece,gas_litres,gas_pu,gas_bon,gas_espece,gaz_vendu_3,gaz_vendu_6,gaz_vendu_12,gaz_vendu_38').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to),
         supabase.from('expenses').select('categorie,montant,non_cash').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to),
         supabase.from('superette_sales').select('nom,montant,quantite').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to),
         supabase.from('v_sorties_deduites').select('produit,sortie_deduite').in('station_id', stationIdsActifs).eq('categorie', 'lubrifiant').gte('report_date', from).lte('report_date', to),
+        // "Livraisons / achats" (résumé ci-dessous) : vrais achats réceptionnés, pas la table
+        // deliveries (déclaration manuelle quasi jamais utilisée — 2 lignes sans montant sur
+        // toute la durée de l'appli, signalé par l'utilisateur). Carburant : order_receptions.
+        // montant est renseigné (contrairement à gaz/lubrifiant, où le coût est sur la commande
+        // elle-même, voir recGazLub) — daté par sa propre réception, pas par le lancement.
+        supabase.from('order_receptions').select('report_date,montant').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to),
+        // Gaz/lubrifiant : commandes marquées reçues, datées par fuel_orders.report_date (la
+        // date de réception, distincte de date_lancement) — montant_paiement porte le coût,
+        // jamais order_receptions.montant pour ces deux catégories (toujours vide).
+        supabase.from('fuel_orders').select('categorie,montant_paiement').in('station_id', stationIdsActifs).in('categorie', ['gaz', 'lubrifiant']).eq('statut', 'recue').gte('report_date', from).lte('report_date', to),
       ])
       setPolePeriod({ dr: dr.data || [], exp: exp.data || [], sup: sup.data || [], lub: lub.data || [] })
+      const achatCarburant = (recCarb.data || []).reduce((s, r) => s + N(r.montant), 0)
+      const achatGazLub = (recGazLub.data || []).reduce((s, r) => s + N(r.montant_paiement), 0)
+      const achatSuperette = (exp.data || []).filter(e => e.categorie === 'SUPERETTE').reduce((s, e) => s + N(e.montant), 0)
+      setTotAchats(achatCarburant + achatGazLub + achatSuperette)
     })()
   }, [stationIdsKey, year, month])
 
@@ -374,7 +389,7 @@ export default function Accueil() {
   const caTotal = totBon + totCash
   const pctBon = caTotal ? Math.round(100 * totBon / caTotal) : null
   const pctEsp = caTotal ? Math.round(100 * totCash / caTotal) : null
-  const totMarge = sum('commission_carburant'), totLivr = sum('total_livraisons')
+  const totMarge = sum('commission_carburant')
 
   const REVENU_CAT = 'AUTRES_PRODUITS'
   const totChargesAuto = polePeriod.exp.filter(e => e.categorie === 'SBEE' || e.categorie === 'CARBURANT').reduce((s, e) => s + N(e.montant), 0)
@@ -666,7 +681,7 @@ export default function Accueil() {
           <Kpi label="Charges totales déclarées" value={L(fcfa(totChargesDeclarees))} sub="gérant (SBEE + carburant) + point financier" />
           <Kpi label="Versé banque" value={L(fcfa(totVerse))} />
           <Kpi label="Marge carburant" value={L(fcfa(totMarge))} sub="espèces + bon (marge réduite)" />
-          <Kpi label="Livraisons / achats" value={L(fcfa(totLivr))} />
+          <Kpi label="Achats réceptionnés" value={L(fcfa(totAchats))} sub="carburant + gaz/lubrifiant + supérette" />
         </div>
 
         <SectionLabel>Répartition par pôle & détail par produit</SectionLabel>
@@ -683,11 +698,11 @@ export default function Accueil() {
           </div>
           <div style={{ flex: '1 1 320px' }}>
             <Panel title={`${detail.label} — détail`} meta={detail.meta} style={{ height: '100%' }}
-              actions={<div style={{ display: 'flex', gap: 'var(--sp-3)', alignItems: 'center' }}>
+              actions={<>
                 <Select size="sm" value={detailPole} onChange={e => setDetailPole(e.target.value)} options={DETAIL_POLE_OPTIONS.map(o => ({ value: o.value, label: o.label }))} />
                 <Button size="sm" tone={!uniteMode ? 'dark' : 'neutral'} onClick={() => setUniteMode(false)}>CFA</Button>
                 <Button size="sm" tone={uniteMode ? 'dark' : 'neutral'} onClick={() => setUniteMode(true)}>Unité</Button>
-              </div>}>
+              </>}>
               {detail.data.length ? <PoleShare data={detail.data} colors={detail.colors} unit={uniteMode ? POLE_EVOLUTION_UNIT[detail.value] : undefined} /> : <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>{detail.empty}</p>}
               {detail.note && <p style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', margin: 'var(--sp-3) 0 0' }}>{detail.note}</p>}
             </Panel>
