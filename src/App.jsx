@@ -80,12 +80,12 @@ function useSpaces() {
     // Journal de bord et Tableau de bord sont fusionnés en une seule page (bascule interne
     // "Aujourd'hui" / "Performance", signalé par l'utilisateur comme répétant les mêmes chiffres)
     // — chaque entrée garde sa propre route, son propre garde d'accès (view_journal/opMetier
-    // pour l'une, view_dashboard pour l'autre, inchangés) et sa place dans le menu ; elles
-    // ouvrent la même page, sur l'onglet qui leur correspond (voir Accueil.jsx, useLocation).
-    // La page elle-même ne montre la bascule que si le profil a bien les deux droits — un profil
-    // qui n'avait accès qu'à l'un des deux ne voit toujours que celui-là, rien n'a changé pour lui.
+    // pour l'une, view_dashboard pour l'autre, inchangés) et ouvre la même page, sur l'onglet
+    // qui lui correspond (voir Accueil.jsx, useLocation). Un profil qui a les deux droits ne voit
+    // plus qu'un seul bouton — "Tableau de bord" (groupe Pilotage) — pas les deux pour une seule
+    // page ; "Journal de bord" ne reste en barre du bas que pour qui n'a PAS aussi view_dashboard.
     { key: 'journal', label: 'Journal de bord', court: 'Journal', icon: 'clipboard-list', items: [
-      (opMetier || can('view_journal')) && { to: '/journal', icon: 'clipboard-list', label: 'Journal de bord' },
+      (opMetier || can('view_journal')) && !can('view_dashboard') && { to: '/journal', icon: 'clipboard-list', label: 'Journal de bord' },
     ] },
     { key: 'pilotage', label: 'Pilotage', icon: 'gauge', items: [
       can('view_dashboard') && { to: '/tableau', icon: 'layout-dashboard', label: 'Tableau de bord' },

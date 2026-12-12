@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useOffre } from '../lib/offre.jsx'
 import { useAuth } from '../lib/auth.jsx'
@@ -72,7 +72,6 @@ export default function Accueil() {
   const { has } = useOffre()
   const { profile, isAdmin, isPompiste, isVendeuse, can } = useAuth()
   const nav = useNavigate()
-  const location = useLocation()
   const stationIdsKey = stationIdsActifs.join(',')
   const nomStation = (id) => stations.find(s => s.id === id)?.nom || `Station ${id}`
 
@@ -85,11 +84,11 @@ export default function Accueil() {
   const peutAujourdhui = opMetier || can('view_journal')
   const peutPerformance = can('view_dashboard')
 
-  // Onglet actif — "aujourd'hui" par défaut partout (demande explicite), sauf en arrivant par
-  // l'entrée "Tableau de bord" (groupe Pilotage), qui ouvre directement "Performance" — les deux
-  // anciennes pages gardent leur propre entrée de navigation (accès rapide "Journal de bord" en
-  // barre du bas conservé), mais pointent maintenant vers cette même page fusionnée.
-  const [vue, setVue] = useState(() => (location.pathname === '/tableau' && peutPerformance) || !peutAujourdhui ? 'performance' : 'aujourdhui')
+  // Onglet actif — "aujourd'hui" par défaut dès que le profil y a accès (demande explicite),
+  // même pour qui arrive par le bouton "Tableau de bord" (seul bouton restant au menu pour un
+  // profil qui a les deux droits, voir App.jsx) ; "performance" seulement pour qui n'a accès
+  // qu'à ça (view_dashboard sans opMetier/view_journal).
+  const [vue, setVue] = useState(() => peutAujourdhui ? 'aujourdhui' : 'performance')
 
   // ----- Données partagées (stock temps réel + alertes 60 jours) -----
   const [stock, setStock] = useState(null)
