@@ -7,6 +7,7 @@ import { etatClient, il_y_a, moisDe, libelleMois, derniersMois } from './outils'
 import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
 import { Badge } from '../ds/pumpit/components/core/Badge.jsx'
 import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
+import { PeriodPicker } from '../ds/pumpit/components/forms/PeriodPicker.jsx'
 import { MetricTile } from '../ds/pumpit/components/data/MetricTile.jsx'
 import { DataTable } from '../ds/pumpit/components/data/DataTable.jsx'
 import { Pagination } from '../ds/pumpit/components/data/Pagination.jsx'
@@ -33,20 +34,30 @@ export default function Stats() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
   const [err, setErr] = useState('')
+  // Résultat par station : un mois précis, ou l'année entière (agrégée) si mois vide — même
+  // principe que le sélecteur mois/année de Finance.jsx. Par défaut, mois en cours.
+  const [annee, setAnnee] = useState(new Date().toISOString().slice(0, 4))
+  const [mois, setMois] = useState(new Date().toISOString().slice(0, 7))
 
   useEffect(() => { setPage(1) }, [filtre])
   useEffect(() => {
     Promise.all([
       supabase.rpc('bo_supervision'), supabase.rpc('bo_stations'), supabase.rpc('bo_activite', { p_jours: 30 }), supabase.from('formules').select('*').order('ordre'),
-      supabase.rpc('bo_mrr_mensuel', { p_mois: 12 }), supabase.rpc('bo_performance_commerciale'), supabase.rpc('bo_resultat_stations'),
+      supabase.rpc('bo_mrr_mensuel', { p_mois: 12 }), supabase.rpc('bo_performance_commerciale'),
     ])
-      .then(([c, s, a, f, m, co, r]) => {
+      .then(([c, s, a, f, m, co]) => {
         const e = c.error || s.error || a.error
         if (e) setErr(e.message)
         setClients(c.data || []); setStations(s.data || []); setActivite(a.data || []); setFormules(f.data || [])
-        setMrr(m.data || []); setCommerciaux(co.data || []); setResultats(r.data || [])
+        setMrr(m.data || []); setCommerciaux(co.data || [])
       })
   }, [])
+  useEffect(() => {
+    supabase.rpc('bo_resultat_stations', { p_mois: mois || null, p_annee: annee }).then(({ data, error }) => {
+      if (error) { setErr(error.message); return }
+      setResultats(data || [])
+    })
+  }, [mois, annee])
 
   const etats = clients.map(c => etatClient(c, reglages).cle)
   const compte = (cle) => etats.filter(e => e === cle).length
@@ -96,12 +107,14 @@ export default function Stats() {
   const nbPositif = resultats.filter(r => Number(r.resultat) > 0).length
   const nbNegatif = resultats.filter(r => Number(r.resultat) < 0).length
   const nbNul = resultats.length - nbPositif - nbNegatif
-  // Mois en cours, pas encore terminé — les charges fixes (loyer...) sont souvent saisies en
-  // une fois tôt dans le mois, alors que les produits (commission carburant) s'accumulent jour
-  // après jour : un résultat négatif en plein mois ne veut pas dire la même chose qu'en fin de
-  // mois clos. Le rappeler explicitement plutôt que laisser deviner.
+  // L'avertissement "mois pas encore terminé" n'a de sens que pour le mois EN COURS — un mois
+  // passé ou une vue annuelle sont déjà complets, les charges fixes ont eu le temps de
+  // s'accumuler autant que les produits.
+  const moisCourant = new Date().toISOString().slice(0, 7)
+  const voitMoisEnCours = mois === moisCourant
   const jourDuMois = new Date().getDate()
   const joursDansLeMois = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate()
+  const periodeLabel = mois ? libelleMois(mois) : `année ${annee}`
   const liste = filtre === 'toutes' ? stations : stations.filter(s => s.etat === filtre)
   const tooltip = { background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }
 
@@ -201,12 +214,17 @@ export default function Stats() {
         </Panel>
       )}
 
-      <Panel title="Résultat par station" meta={`mois en cours — ${jourDuMois} sur ${joursDansLeMois} jours écoulés`} flush>
-        <p style={{ font: '400 13px/1.45 var(--font-ui)', color: 'var(--text-muted)', margin: 0, padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
-          Mois pas encore terminé : les charges fixes (loyer…) sont souvent saisies en une fois
-          tôt dans le mois, alors que les produits s'accumulent jour après jour — un résultat
-          négatif en milieu de mois ne veut pas dire la même chose qu'en fin de mois clos.
-        </p>
+      <Panel title="Résultat par station" meta={voitMoisEnCours ? `${periodeLabel} — ${jourDuMois} sur ${joursDansLeMois} jours écoulés` : periodeLabel} flush
+        actions={<PeriodPicker multiple={false} years={[annee]} months={mois ? [mois.slice(5, 7)] : []}
+          setYears={ys => { setAnnee(ys[0] || annee); setMois('') }}
+          setMonths={ms => setMois(ms.length ? `${annee}-${ms[0]}` : '')} availableYears={derniersMois(24).map(m => m.slice(0, 4)).filter((y, i, a) => a.indexOf(y) === i)} />}>
+        {voitMoisEnCours && (
+          <p style={{ font: '400 13px/1.45 var(--font-ui)', color: 'var(--text-muted)', margin: 0, padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
+            Mois pas encore terminé : les charges fixes (loyer…) sont souvent saisies en une fois
+            tôt dans le mois, alors que les produits s'accumulent jour après jour — un résultat
+            négatif en milieu de mois ne veut pas dire la même chose qu'en fin de mois clos.
+          </p>
+        )}
         <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap', padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
           <Badge tone="ok">{nbPositif} en positif</Badge>
           <Badge tone="alarm">{nbNegatif} en négatif</Badge>
