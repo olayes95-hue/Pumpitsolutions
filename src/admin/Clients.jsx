@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, BORDEREAUX_BUCKET, edgeErrorMessage } from '../lib/supabase'
 import { useAuth } from '../lib/auth.jsx'
 import { usePlateforme, STATUT_FACTURE } from '../lib/plateforme'
 import { fcfa, frDate, today } from '../lib/format'
@@ -24,7 +24,7 @@ const lendemain = (iso) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDat
 
 // Clients et abonnements : création, formule, suspension, factures, encaissements.
 export default function Clients() {
-  const { organisation, refreshOrganisation, agentCan } = useAuth()
+  const { organisation, refreshOrganisation, agentCan, isPlatformAdmin } = useAuth()
   const peutFacturer = agentCan('facturation')
   const emetteur = usePlateforme()
   const [tab, setTab] = useState('clients')
@@ -47,6 +47,8 @@ export default function Clients() {
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [resiliationConfirm, setResiliationConfirm] = useState('')
+  const [resiliationBusy, setResiliationBusy] = useState(false)
 
   const fail = (e) => { setMsg(''); setErr(e?.message || String(e)) }
   const ok = (m) => { setErr(''); setMsg(m) }
@@ -101,6 +103,50 @@ export default function Clients() {
     const { error } = await supabase.from('organisations').update({ ...champs, updated_at: new Date().toISOString() }).eq('id', ficheId)
     if (error) return fail(error)
     ok(message); recharger()
+  }
+
+  // Résiliation client — export complet (lecture seule), avant toute anonymisation.
+  // migration_v212 : dette technique, Lot 6.
+  async function exporterDonnees() {
+    const { data, error } = await supabase.rpc('export_organisation_donnees', { p_org: ficheId })
+    if (error) return fail(error)
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = `export_${(fiche?.nom || 'client').replace(/[^\w.-]/g, '_')}_${today()}.json`
+    document.body.appendChild(a); a.click(); document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+    ok('Export téléchargé.')
+  }
+
+  // Anonymisation contrôlée (jamais de suppression) : efface ce qui identifie une personne
+  // réelle (profiles.full_name, clients.nom/telephone, connexions_log.email_tentative),
+  // garde toutes les lignes agrégées. La fonction SQL fait l'essentiel et renvoie ce qui
+  // reste à faire côté client (SQL ne peut pas toucher Storage ni auth.users.email).
+  async function anonymiserClient() {
+    if (resiliationConfirm !== fiche?.nom) return fail('Tapez exactement le nom du client pour confirmer.')
+    setResiliationBusy(true)
+    try {
+      const { data, error } = await supabase.rpc('anonymiser_organisation', { p_org: ficheId, p_confirmation: resiliationConfirm })
+      if (error) { fail(error); return }
+
+      for (const compte of data.comptes_auth_a_renommer || []) {
+        const { data: res, error: eErr } = await supabase.functions.invoke('admin-anonymize-email', { body: { profile_id: compte.profile_id } })
+        if (eErr || res?.error) { fail(res?.error || await edgeErrorMessage(eErr)); return }
+      }
+
+      const chemins = data.photos_a_supprimer || []
+      for (let i = 0; i < chemins.length; i += 100) {
+        const { error: sErr } = await supabase.storage.from(BORDEREAUX_BUCKET).remove(chemins.slice(i, i + 100))
+        if (sErr) { fail(`Données anonymisées, mais ${chemins.length - i} photo(s) restent à supprimer manuellement dans Storage > ${BORDEREAUX_BUCKET} : ${sErr.message}`); return }
+      }
+
+      setResiliationConfirm('')
+      ok(`Anonymisé : ${data.profils_anonymises} compte(s), ${data.clients_anonymises} client(s), ${chemins.length} photo(s) supprimée(s). Exportez les données AVANT cette étape si ce n'est pas déjà fait — elle est irréversible.`)
+      recharger()
+    } finally {
+      setResiliationBusy(false)
+    }
   }
 
   // Un seul client peut recevoir les inscriptions sans code : on retire l'option aux autres d'abord.
@@ -384,6 +430,25 @@ export default function Clients() {
                 L'ancienne application n'a pas de champ « code entreprise ». Tant qu'elle sert, ses nouvelles inscriptions arrivent chez le client coché ici (un seul possible). Décochez quand elle est arrêtée.
               </p>
             </div>
+
+            {isPlatformAdmin && (
+              <div style={bloc}>
+                <h3 style={titre}>Résiliation</h3>
+                <p style={{ font: '400 13px/1.45 var(--font-ui)', color: 'var(--text-muted)', margin: '0 0 var(--sp-3)' }}>
+                  Exportez toujours les données avant d'anonymiser — l'anonymisation est irréversible et ne peut pas être annulée.
+                </p>
+                <Button tone="outline" onClick={() => exporterDonnees().catch(fail)} style={{ alignSelf: 'flex-start' }}>Exporter les données</Button>
+                <Field label="Anonymiser (RGPD)" hint={`Tapez exactement « ${fiche.nom} » pour confirmer.`} style={{ marginTop: 'var(--sp-4)' }}>
+                  <Input value={resiliationConfirm} onChange={e => setResiliationConfirm(e.target.value)} />
+                </Field>
+                <Button tone="danger" disabled={resiliationBusy || resiliationConfirm !== fiche.nom} onClick={() => anonymiserClient().catch(fail)} style={{ alignSelf: 'flex-start' }}>
+                  Anonymiser ce client
+                </Button>
+                <p style={{ font: '400 13px/1.45 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>
+                  Efface les noms, téléphones et emails qui identifient une personne réelle (comptes, clients, tentatives de connexion, photos) — garde tout l'historique agrégé (financier, opérationnel). Jamais de suppression de ligne.
+                </p>
+              </div>
+            )}
           </div>
         )}
       </Drawer>
