@@ -214,17 +214,15 @@ export default function Stats() {
         </Panel>
       )}
 
-      <Panel title="Résultat par station" meta={voitMoisEnCours ? `${periodeLabel} — ${jourDuMois} sur ${joursDansLeMois} jours écoulés` : periodeLabel} flush
+      <Panel title="Résultat par station" flush
         actions={<PeriodPicker multiple={false} years={[annee]} months={mois ? [mois.slice(5, 7)] : []}
           setYears={ys => { setAnnee(ys[0] || annee); setMois('') }}
           setMonths={ms => setMois(ms.length ? `${annee}-${ms[0]}` : '')} availableYears={derniersMois(24).map(m => m.slice(0, 4)).filter((y, i, a) => a.indexOf(y) === i)} />}>
-        {voitMoisEnCours && (
-          <p style={{ font: '400 13px/1.45 var(--font-ui)', color: 'var(--text-muted)', margin: 0, padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
-            Mois pas encore terminé : les charges fixes (loyer…) sont souvent saisies en une fois
-            tôt dans le mois, alors que les produits s'accumulent jour après jour — un résultat
-            négatif en milieu de mois ne veut pas dire la même chose qu'en fin de mois clos.
-          </p>
-        )}
+        <p style={{ font: '400 13px/1.45 var(--font-ui)', color: 'var(--text-muted)', margin: 0, padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
+          {voitMoisEnCours
+            ? `${periodeLabel}, ${jourDuMois} sur ${joursDansLeMois} jours écoulés — mois pas encore terminé : les charges fixes (loyer…) sont souvent saisies en une fois tôt dans le mois, alors que les produits s'accumulent jour après jour. Un résultat négatif en milieu de mois ne veut pas dire la même chose qu'en fin de mois clos.`
+            : periodeLabel}
+        </p>
         <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap', padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
           <Badge tone="ok">{nbPositif} en positif</Badge>
           <Badge tone="alarm">{nbNegatif} en négatif</Badge>
