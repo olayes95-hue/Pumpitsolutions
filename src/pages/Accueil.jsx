@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useOffre } from '../lib/offre.jsx'
+import { useAuth } from '../lib/auth.jsx'
 import { filtrerAlertes } from '../lib/formules'
 import { useStation } from '../lib/station.jsx'
 import { fcfa, frDate, today, lastDayOfMonth } from '../lib/format'
@@ -69,16 +70,26 @@ export function pumpStatus(rows, key, n) {
 export default function Accueil() {
   const { stationId, setStationId, current, stations, vueConsolidee, stationIdsActifs } = useStation()
   const { has } = useOffre()
+  const { profile, isAdmin, isPompiste, isVendeuse, can } = useAuth()
   const nav = useNavigate()
   const location = useLocation()
   const stationIdsKey = stationIdsActifs.join(',')
   const nomStation = (id) => stations.find(s => s.id === id)?.nom || `Station ${id}`
 
+  // Chaque ancienne page garde son propre droit d'accès, inchangé (voir App.jsx, useAccess) — la
+  // fusion ne doit pas donner à qui n'avait accès qu'à l'une des deux la vue de l'autre. Un profil
+  // qui a les deux droits voit la bascule ; qui n'en a qu'un ne voit que celui-là, sans bascule.
+  const isGerant = profile?.role === 'gerant'
+  const op = isAdmin || isGerant || isPompiste || isVendeuse || can('manage_orders')
+  const opMetier = op && !isVendeuse
+  const peutAujourdhui = opMetier || can('view_journal')
+  const peutPerformance = can('view_dashboard')
+
   // Onglet actif — "aujourd'hui" par défaut partout (demande explicite), sauf en arrivant par
   // l'entrée "Tableau de bord" (groupe Pilotage), qui ouvre directement "Performance" — les deux
   // anciennes pages gardent leur propre entrée de navigation (accès rapide "Journal de bord" en
   // barre du bas conservé), mais pointent maintenant vers cette même page fusionnée.
-  const [vue, setVue] = useState(() => location.pathname === '/tableau' ? 'performance' : 'aujourdhui')
+  const [vue, setVue] = useState(() => (location.pathname === '/tableau' && peutPerformance) || !peutAujourdhui ? 'performance' : 'aujourdhui')
 
   // ----- Données partagées (stock temps réel + alertes 60 jours) -----
   const [stock, setStock] = useState(null)
@@ -397,12 +408,14 @@ export default function Accueil() {
         </AlertBanner>
       )}
 
-      <div style={{ display: 'flex', gap: 'var(--sp-2)' }}>
-        <Button tone={vue === 'aujourdhui' ? 'dark' : 'neutral'} icon="clipboard-list" onClick={() => setVue('aujourdhui')}>Aujourd'hui</Button>
-        <Button tone={vue === 'performance' ? 'dark' : 'neutral'} icon="layout-dashboard" onClick={() => setVue('performance')}>Performance</Button>
-      </div>
+      {peutAujourdhui && peutPerformance && (
+        <div style={{ display: 'flex', gap: 'var(--sp-2)' }}>
+          <Button tone={vue === 'aujourdhui' ? 'dark' : 'neutral'} icon="clipboard-list" onClick={() => setVue('aujourdhui')}>Aujourd'hui</Button>
+          <Button tone={vue === 'performance' ? 'dark' : 'neutral'} icon="layout-dashboard" onClick={() => setVue('performance')}>Performance</Button>
+        </div>
+      )}
 
-      {vue === 'aujourdhui' && <>
+      {vue === 'aujourdhui' && peutAujourdhui && <>
         <Panel title="Stock en temps réel & autonomie" status="accent" meta={`maj ${refreshedAt}`} actions={<Button size="sm" onClick={loadStock}>Rafraîchir</Button>}>
           {!stock ? <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>Pas encore de stock saisi.</p> : (<>
             <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>Dernière saisie : {frDate(stock.derniere_date)}</p>
@@ -547,7 +560,7 @@ export default function Accueil() {
         </Panel>
       </>}
 
-      {vue === 'performance' && <>
+      {vue === 'performance' && peutPerformance && <>
         <Panel bodyStyle={{ display: 'none' }} actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-3)', paddingBottom: 'var(--gutter-panel)' }}>
             <PeriodPicker multiple={false} years={year === 'all' ? [] : [year]} months={month === 'all' ? [] : [month]}

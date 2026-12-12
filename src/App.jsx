@@ -79,10 +79,13 @@ function useSpaces() {
     // pas une page de plus à chercher — demandé explicitement pour la version mobile du gérant.
     // Journal de bord et Tableau de bord sont fusionnés en une seule page (bascule interne
     // "Aujourd'hui" / "Performance", signalé par l'utilisateur comme répétant les mêmes chiffres)
-    // — chaque entrée garde sa propre route/place dans le menu, mais ouvre la même page, sur
-    // l'onglet qui lui correspond (voir Accueil.jsx, useLocation).
+    // — chaque entrée garde sa propre route, son propre garde d'accès (view_journal/opMetier
+    // pour l'une, view_dashboard pour l'autre, inchangés) et sa place dans le menu ; elles
+    // ouvrent la même page, sur l'onglet qui leur correspond (voir Accueil.jsx, useLocation).
+    // La page elle-même ne montre la bascule que si le profil a bien les deux droits — un profil
+    // qui n'avait accès qu'à l'un des deux ne voit toujours que celui-là, rien n'a changé pour lui.
     { key: 'journal', label: 'Journal de bord', court: 'Journal', icon: 'clipboard-list', items: [
-      (opMetier || can('view_journal') || can('view_dashboard')) && { to: '/journal', icon: 'clipboard-list', label: 'Journal de bord' },
+      (opMetier || can('view_journal')) && { to: '/journal', icon: 'clipboard-list', label: 'Journal de bord' },
     ] },
     { key: 'pilotage', label: 'Pilotage', icon: 'gauge', items: [
       can('view_dashboard') && { to: '/tableau', icon: 'layout-dashboard', label: 'Tableau de bord' },
@@ -317,9 +320,9 @@ function AppRoutes() {
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/saisie" element={guard(op || can('view_history'), <Submit />)} />
-          <Route path="/journal" element={guard(opMetier || can('view_journal') || can('view_dashboard'), <Accueil />)} />
+          <Route path="/journal" element={guard(opMetier || can('view_journal'), <Accueil />)} />
           <Route path="/controles" element={guard(opMetier || can('view_controles'), <Inspections />)} />
-          <Route path="/tableau" element={guard(can('view_dashboard') || opMetier || can('view_journal'), <Accueil />)} />
+          <Route path="/tableau" element={guard(can('view_dashboard'), <Accueil />)} />
           <Route path="/alertes" element={guard(can('view_alerts'), <AlertsPage />)} />
           <Route path="/historique" element={guard(can('view_history') && !isVendeuse, <History />)} />
           <Route path="/prevision" element={guard(can('view_prevision') && has('prevision'), <Prevision />)} />
