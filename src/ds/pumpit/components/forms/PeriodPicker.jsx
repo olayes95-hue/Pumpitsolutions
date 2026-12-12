@@ -21,10 +21,18 @@ export function PeriodPicker({ years, months, setYears, setMonths, availableYear
   // en `absolute` était rogné par ce conteneur avant même d'atteindre Novembre/Décembre, les
   // rendant invisibles/non cliquables (régression réelle signalée). `fixed` échappe à ce
   // rognage, qui ne s'applique qu'aux descendants en flux normal ou en `absolute`.
+  // Largeur estimée du panneau (colonnes années + mois, gap, padding) — sert à le décaler
+  // vers la gauche quand le bouton est collé au bord droit de l'écran (ex. seul élément
+  // d'actions d'un panneau, poussé à droite par son en-tête). Sans ça, le panneau s'ouvrait
+  // hors de l'écran, invisible : le défilement horizontal est désactivé sur toute l'app
+  // (overflow-x:hidden, src/styles.css), donc rien ne permettait de le faire réapparaître.
+  const LARGEUR_ESTIMEE = showMonths ? 280 : 130
+  const MARGE_ECRAN = 12
   const toggleOpen = () => {
     if (!open && anchorRef.current) {
       const r = anchorRef.current.getBoundingClientRect()
-      setPos({ top: r.bottom + 4, left: r.left })
+      const left = Math.min(r.left, window.innerWidth - LARGEUR_ESTIMEE - MARGE_ECRAN)
+      setPos({ top: r.bottom + 4, left: Math.max(left, MARGE_ECRAN) })
     }
     setOpen(v => !v)
   }
