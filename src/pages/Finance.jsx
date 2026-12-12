@@ -101,7 +101,7 @@ export default function Finance() {
   const [editSoldeBanque, setEditSoldeBanque] = useState(false)
   const [soldeBanqueForm, setSoldeBanqueForm] = useState({ montant: '', date_solde: '', note: '' })
   const [mouvementsBanque, setMouvementsBanque] = useState([])
-  const [openAnnuel, setOpenAnnuel] = useState(false)
+  const [openAnnuel, setOpenAnnuel] = useState(true)
   // Détail commercial : par défaut, achat carburant = réceptionné (base comptable, évite le
   // double comptage avec "Commandes en cours" du Bilan) — bascule possible vers "commandé, y
   // compris non reçu" si l'utilisateur veut suivre l'argent engagé plutôt que la marchandise reçue.
