@@ -131,18 +131,24 @@ begin
       coalesce((
         select sum(v.recettes_especes - v.total_depense - v.total_verse) from v_ventes_mensuelles v
         where v.station_id = p_station_id and v.mois <= m.mois
-          and (select date_ouverture from ouverture) is null or v.mois >= to_char((select date_ouverture from ouverture), 'YYYY-MM')
+          and ((select date_ouverture from ouverture) is null or v.mois >= to_char((select date_ouverture from ouverture), 'YYYY-MM'))
       ), 0) as cash_cumule,
       coalesce((
         select sum(c.montant) from charges c
         where c.station_id = p_station_id and c.categorie != 'REVENU' and c.statut != 'paye' and c.mois <= m.mois
-          and (select date_ouverture from ouverture) is null or c.mois >= to_char((select date_ouverture from ouverture), 'YYYY-MM')
+          and ((select date_ouverture from ouverture) is null or c.mois >= to_char((select date_ouverture from ouverture), 'YYYY-MM'))
       ), 0) as charges_a_payer
     from mois_serie m
   ),
   commandes_en_cours as (
+    -- Une commande dont le statut ACTUEL n'est plus 'lancee'/'partielle' est soldée, point final
+    -- — même si son journal de réceptions (order_receptions, daté) est incomplet pour une raison
+    -- quelconque (ancienne donnée, saisie directe du statut...). Sans ce garde-fou, une réception
+    -- non journalisée fait compter à tort une commande déjà reçue comme "encore en cours" pour le
+    -- mois en cours (régression trouvée en comparant au Bilan simplifié en direct, qui lui se fie
+    -- au statut actuel, jamais au journal de réceptions).
     select m.mois, coalesce(sum(
-      case when coalesce(o.quantite_commandee, 0) <= 0 then 0 else
+      case when o.statut not in ('lancee', 'partielle') or coalesce(o.quantite_commandee, 0) <= 0 then 0 else
         (case when coalesce(o.categorie, 'carburant') = 'carburant' then coalesce(o.bons_base, 0) + coalesce(o.cheque_montant, 0) else coalesce(o.montant_paiement, 0) end)
         * greatest(o.quantite_commandee - coalesce((select sum(orr.quantite_recue) from order_receptions orr where orr.order_id = o.id and orr.report_date <= m.fin), 0), 0)
         / o.quantite_commandee

@@ -20,7 +20,7 @@ import { AlertBanner } from '../ds/pumpit/components/feedback/AlertBanner.jsx'
 import { DataTable } from '../ds/pumpit/components/data/DataTable.jsx'
 import { EvidenceUpload } from '../ds/pumpit/components/evidence/EvidenceUpload.jsx'
 import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
-import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
+import { LineChart, Line, ReferenceLine, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 import { Kpi } from '../lib/Kpi.jsx'
 import RapportSheet from '../components/RapportSheet.jsx'
 import DettesPersonnel from '../components/DettesPersonnel.jsx'
@@ -64,6 +64,7 @@ export default function Finance() {
   const [consolideRows, setConsolideRows] = useState([])   // par station : {station_id, produits, totCharges, resultat}
   const [tresorerieConsolidee, setTresorerieConsolidee] = useState(null)
   const [fondsRoulementHisto, setFondsRoulementHisto] = useState([])   // fonds_roulement_mensuel (migration_v222) — 12 derniers mois, pour le graphe d'évolution
+  const [fondsRoulementOuvert, setFondsRoulementOuvert] = useState(false)   // graphe replié par défaut, ouvert en cliquant la tuile "Fonds de roulement"
   const [ventes, setVentes] = useState([])
   const [commissionReelle, setCommissionReelle] = useState([])   // v_commission_reelle_mensuelle — quantité vendue × (prix vente − prix achat), gaz + lubrifiant
   const [commissionSuperette, setCommissionSuperette] = useState([])   // v_commission_superette_mensuelle — idem, supérette (si settings.superette_commission_reelle)
@@ -1020,11 +1021,39 @@ export default function Finance() {
         {sum('recettes_mobile_money') > 0 && (
           <Kpi label="Mobile money" value={fcfa(sum('recettes_mobile_money'))} sub="hors espèces — circuit de dépôt séparé" />
         )}
-        <Kpi label="Total charges" value={fcfa(totCharges)} {...cmp(totCharges, totChargesPrev)} />
-        <Kpi label="Charges à payer" value={fcfa(chargesAPayer)} status={chargesAPayer > 0 ? 'warn' : 'ok'} />
+        <Kpi label="Total charges" value={fcfa(totCharges)} sub={chargesAPayer > 0 ? `dont ${fcfa(chargesAPayer)} à payer` : 'tout payé'}
+          status={chargesAPayer > 0 ? 'warn' : 'ok'} {...cmp(totCharges, totChargesPrev)} />
         <Kpi label="RÉSULTAT" value={fcfa(resultat)} status={resultat < 0 ? 'alarm' : 'ok'} {...cmp(resultat, resultatPrev)} />
-        <Kpi label="Fonds de roulement" value={fcfa(situationNette)} sub="actif circulant − passif circulant, à ce jour" status={situationNette < 0 ? 'alarm' : 'ok'} />
+        <div onClick={() => setFondsRoulementOuvert(v => !v)} role="button" tabIndex={0}
+          onKeyDown={e => e.key === 'Enter' && setFondsRoulementOuvert(v => !v)} style={{ cursor: 'pointer' }}>
+          <Kpi label="Fonds de roulement" value={fcfa(situationNette)}
+            sub={fondsRoulementOuvert ? 'actif circulant − passif circulant, à ce jour — cliquer pour fermer le graphe' : 'actif circulant − passif circulant, à ce jour — cliquer pour voir l\'évolution'}
+            status={situationNette < 0 ? 'alarm' : 'ok'} />
+        </div>
       </div>
+
+      {fondsRoulementOuvert && (
+        <Panel title="Évolution du fonds de roulement" meta="12 derniers mois">
+          <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
+            Même calcul que ci-dessus (actif circulant − passif circulant), reconstitué à la fin de chaque mois passé. Le dernier point correspond à aujourd'hui, pas à une fin de mois — il bougera encore d'ici la fin du mois en cours.
+          </p>
+          {fondsRoulementHisto.length > 0 ? (
+            <div style={{ width: '100%', height: 240 }}>
+              <ResponsiveContainer>
+                <LineChart data={fondsRoulementHisto} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <XAxis dataKey="mois" fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} />
+                  <YAxis fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} width={64} tickFormatter={v => fcfa(v)} />
+                  <Tooltip contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }}
+                    formatter={v => fcfa(v)} />
+                  <ReferenceLine y={0} stroke="var(--border-default)" />
+                  <Line type="monotone" dataKey="fonds_roulement" name="Fonds de roulement" stroke="var(--vert-pump)" strokeWidth={2.5}
+                    dot={{ r: 4, fill: 'var(--vert-pump)' }} activeDot={{ r: 6 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <PanelEmpty icon="trending-up" label="Pas encore assez d'historique pour un graphe" />}
+        </Panel>
+      )}
 
       <Panel title="Compte de résultat" meta={mois || annee} actions={<Button size="sm" onClick={exportCompteResultat}>Exporter (CSV)</Button>} flush>
         <LedgerTable rows={compteResultatRows} />
@@ -1209,29 +1238,8 @@ export default function Finance() {
           </div>
         </div>
         <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 'var(--sp-4)', marginBottom: 0 }}>
-          "NCE gaz promo à retourner" reflète la valeur à aujourd'hui (pas d'historique disponible pour une date passée) — les autres lignes sont recalculées mois par mois dans le graphe ci-dessous.
+          "NCE gaz promo à retourner" reflète la valeur à aujourd'hui (pas d'historique disponible pour une date passée) — les autres lignes sont recalculées mois par mois dans le graphe d'évolution (onglet Vue d'ensemble, tuile "Fonds de roulement").
         </p>
-      </Panel>
-
-      <Panel title="Évolution du fonds de roulement" meta="12 derniers mois">
-        <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
-          Même calcul que le bilan ci-dessus (actif circulant − passif circulant), reconstitué à la fin de chaque mois passé. Le dernier mois correspond à aujourd'hui, pas à une fin de mois — il bougera encore d'ici la fin du mois en cours.
-        </p>
-        {fondsRoulementHisto.length > 0 ? (
-          <div style={{ width: '100%', height: 240 }}>
-            <ResponsiveContainer>
-              <BarChart data={fondsRoulementHisto} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                <XAxis dataKey="mois" fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} />
-                <YAxis fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} width={64} tickFormatter={v => fcfa(v)} />
-                <Tooltip contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }}
-                  formatter={v => fcfa(v)} />
-                <Bar dataKey="fonds_roulement" name="Fonds de roulement" radius={[5, 5, 0, 0]}>
-                  {fondsRoulementHisto.map((r, i) => <Cell key={i} fill={r.fonds_roulement < 0 ? 'var(--rouge)' : 'var(--vert-pump)'} />)}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        ) : <PanelEmpty icon="trending-up" label="Pas encore assez d'historique pour un graphe" />}
       </Panel>
       </>}
 
