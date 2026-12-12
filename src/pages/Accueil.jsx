@@ -131,7 +131,7 @@ export default function Accueil() {
   }, [td])
   const fenetre12From = `${fenetre12Mois[0]}-01`
   const fenetre12To = lastDayOfMonth(fenetre12Mois[11])
-  const [openRecon, setOpenRecon] = useState(false)
+  const [openRecon, setOpenRecon] = useState(true)
   const [polePeriod, setPolePeriod] = useState({ dr: [], exp: [], sup: [], lub: [] })
   const [manqueParMois, setManqueParMois] = useState({})   // {mois: manque} — pour "Réconciliation versements", voir l'effet dédié plus bas
   const [resultatHisto, setResultatHisto] = useState(null)   // null = pas (encore) chargé/accessible ; [] = chargé mais vide
@@ -683,30 +683,30 @@ export default function Accueil() {
           <Kpi label="Livraisons / achats" value={L(fcfa(totLivr))} />
         </div>
 
-        <SectionLabel>Répartition par pôle</SectionLabel>
+        <SectionLabel>Répartition par pôle & détail par produit</SectionLabel>
         <div style={{ display: 'flex', gap: 'var(--sp-6)', flexWrap: 'wrap' }}>
-          <div style={{ flex: '1 1 380px' }}>
+          <div style={{ flex: '1 1 320px' }}>
             <Panel title="Répartition du CA par pôle" style={{ height: '100%' }}>
               {caParPole.length ? <PoleShare data={caParPole} colors={POLE_COLORS} /> : <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>Pas de ventes sur la période sélectionnée.</p>}
             </Panel>
           </div>
-          <div style={{ flex: '1 1 380px' }}>
+          <div style={{ flex: '1 1 320px' }}>
             <Panel title="Répartition des dépenses par catégorie" style={{ height: '100%' }}>
               {depensesParCat.length ? <PoleShare data={depensesParCat} colors={DEP_CAT_COLORS} /> : <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>Pas de dépense sur la période sélectionnée.</p>}
             </Panel>
           </div>
+          <div style={{ flex: '1 1 320px' }}>
+            <Panel title={`${detail.label} — détail`} meta={detail.meta} style={{ height: '100%' }}
+              actions={<div style={{ display: 'flex', gap: 'var(--sp-3)', alignItems: 'center' }}>
+                <Select size="sm" value={detailPole} onChange={e => setDetailPole(e.target.value)} options={DETAIL_POLE_OPTIONS.map(o => ({ value: o.value, label: o.label }))} />
+                <Button size="sm" tone={!uniteMode ? 'dark' : 'neutral'} onClick={() => setUniteMode(false)}>CFA</Button>
+                <Button size="sm" tone={uniteMode ? 'dark' : 'neutral'} onClick={() => setUniteMode(true)}>Unité</Button>
+              </div>}>
+              {detail.data.length ? <PoleShare data={detail.data} colors={detail.colors} unit={uniteMode ? POLE_EVOLUTION_UNIT[detail.value] : undefined} /> : <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>{detail.empty}</p>}
+              {detail.note && <p style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', margin: 'var(--sp-3) 0 0' }}>{detail.note}</p>}
+            </Panel>
+          </div>
         </div>
-
-        <SectionLabel>Détail par produit</SectionLabel>
-        <Panel title={`${detail.label} — détail`} meta={detail.meta}
-          actions={<div style={{ display: 'flex', gap: 'var(--sp-3)', alignItems: 'center' }}>
-            <Select size="sm" value={detailPole} onChange={e => setDetailPole(e.target.value)} options={DETAIL_POLE_OPTIONS.map(o => ({ value: o.value, label: o.label }))} />
-            <Button size="sm" tone={!uniteMode ? 'dark' : 'neutral'} onClick={() => setUniteMode(false)}>CFA</Button>
-            <Button size="sm" tone={uniteMode ? 'dark' : 'neutral'} onClick={() => setUniteMode(true)}>Unité</Button>
-          </div>}>
-          {detail.data.length ? <PoleShare data={detail.data} colors={detail.colors} unit={uniteMode ? POLE_EVOLUTION_UNIT[detail.value] : undefined} /> : <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>{detail.empty}</p>}
-          {detail.note && <p style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', margin: 'var(--sp-3) 0 0' }}>{detail.note}</p>}
-        </Panel>
 
         <SectionLabel>Évolution mensuelle (12 derniers mois)</SectionLabel>
         <div style={{ display: 'flex', gap: 'var(--sp-6)', flexWrap: 'wrap' }}>
