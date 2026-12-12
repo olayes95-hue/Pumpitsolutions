@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { pumpStatus } from '../src/pages/Journal.jsx'
+import { pumpStatus } from '../src/pages/Accueil.jsx'
 
 describe('pumpStatus', () => {
   it('renvoie null quand il y a moins de N relevés non nuls', () => {
