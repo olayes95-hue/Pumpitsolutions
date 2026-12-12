@@ -14,7 +14,8 @@ import { AlertBanner } from '../ds/pumpit/components/feedback/AlertBanner.jsx'
 
 const ETAT_STATION = {
   a_jour: { label: 'À jour', tone: 'ok', aide: 'saisie envoyée aujourd\'hui' },
-  en_retard: { label: 'En retard', tone: 'warn', aide: 'dernière saisie il y a moins de 7 jours' },
+  recent: { label: 'Pas encore aujourd\'hui', tone: 'idle', aide: 'dernière saisie hier ou avant-hier — normal tôt dans la journée' },
+  en_retard: { label: 'En retard', tone: 'warn', aide: 'dernière saisie entre 3 et 7 jours' },
   inactive: { label: 'Inactive', tone: 'alarm', aide: 'aucune saisie depuis plus de 7 jours' },
 }
 
@@ -37,7 +38,7 @@ export default function Stats() {
   useEffect(() => {
     Promise.all([
       supabase.rpc('bo_supervision'), supabase.rpc('bo_stations'), supabase.rpc('bo_activite', { p_jours: 30 }), supabase.from('formules').select('*').order('ordre'),
-      supabase.rpc('bo_mrr_mensuel', { p_mois: 12 }), supabase.rpc('bo_performance_commerciale'), supabase.rpc('bo_resultat_organisations'),
+      supabase.rpc('bo_mrr_mensuel', { p_mois: 12 }), supabase.rpc('bo_performance_commerciale'), supabase.rpc('bo_resultat_stations'),
     ])
       .then(([c, s, a, f, m, co, r]) => {
         const e = c.error || s.error || a.error
@@ -95,6 +96,12 @@ export default function Stats() {
   const nbPositif = resultats.filter(r => Number(r.resultat) > 0).length
   const nbNegatif = resultats.filter(r => Number(r.resultat) < 0).length
   const nbNul = resultats.length - nbPositif - nbNegatif
+  // Mois en cours, pas encore terminé — les charges fixes (loyer...) sont souvent saisies en
+  // une fois tôt dans le mois, alors que les produits (commission carburant) s'accumulent jour
+  // après jour : un résultat négatif en plein mois ne veut pas dire la même chose qu'en fin de
+  // mois clos. Le rappeler explicitement plutôt que laisser deviner.
+  const jourDuMois = new Date().getDate()
+  const joursDansLeMois = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).getDate()
   const liste = filtre === 'toutes' ? stations : stations.filter(s => s.etat === filtre)
   const tooltip = { background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }
 
@@ -104,7 +111,7 @@ export default function Stats() {
 
       <div className="pi-bo-kpis">
         <MetricTile label="Clients" value={clients.length} sub={`${compte('actif') + compte('retard')} avec abonnement, ${compte('essai')} en essai, ${sansAcces} sans accès`} />
-        <MetricTile label="Stations" value={stations.length} sub={`${parEtat('a_jour')} à jour, ${parEtat('en_retard')} en retard, ${parEtat('inactive')} inactive${parEtat('inactive') > 1 ? 's' : ''}`} status={parEtat('inactive') ? 'warn' : undefined} />
+        <MetricTile label="Stations" value={stations.length} sub={`${parEtat('a_jour') + parEtat('recent')} à jour ou récentes, ${parEtat('en_retard')} en retard, ${parEtat('inactive')} inactive${parEtat('inactive') > 1 ? 's' : ''}`} status={parEtat('inactive') ? 'warn' : undefined} />
         <MetricTile label="Stations à jour aujourd'hui" value={taux} unit="%" sub={`${parEtat('a_jour')} sur ${stations.length}`} status={taux >= 80 ? 'ok' : 'warn'} />
         <MetricTile label="Comptes utilisateurs" value={comptes} sub="validés, hors agents PumpIT" />
       </div>
@@ -194,14 +201,20 @@ export default function Stats() {
         </Panel>
       )}
 
-      <Panel title="Résultat des clients" meta="mois en cours, même calcul que leur Point financier" flush>
+      <Panel title="Résultat par station" meta={`mois en cours — ${jourDuMois} sur ${joursDansLeMois} jours écoulés`} flush>
+        <p style={{ font: '400 13px/1.45 var(--font-ui)', color: 'var(--text-muted)', margin: 0, padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
+          Mois pas encore terminé : les charges fixes (loyer…) sont souvent saisies en une fois
+          tôt dans le mois, alors que les produits s'accumulent jour après jour — un résultat
+          négatif en milieu de mois ne veut pas dire la même chose qu'en fin de mois clos.
+        </p>
         <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap', padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
           <Badge tone="ok">{nbPositif} en positif</Badge>
           <Badge tone="alarm">{nbNegatif} en négatif</Badge>
           {nbNul > 0 && <Badge tone="idle">{nbNul} à zéro / pas de données</Badge>}
         </div>
-        {resultats.length ? <DataTable zebra={false} rows={resultats.map(r => ({ ...r, id: r.organisation_id }))} columns={[
-          { key: 'organisation_nom', header: 'Client', render: l => <b style={{ fontWeight: 600 }}>{l.organisation_nom}</b> },
+        {resultats.length ? <DataTable zebra={false} rows={resultats.map(r => ({ ...r, id: r.station_id }))} columns={[
+          { key: 'station_nom', header: 'Station', render: l => <b style={{ fontWeight: 600 }}>{l.station_nom}</b> },
+          { key: 'organisation_nom', header: 'Client' },
           { key: 'pays', header: 'Pays', optional: '1' },
           { key: 'produits', header: 'Produits', numeric: true, align: 'right', render: l => fcfa(l.produits) },
           { key: 'charges', header: 'Charges', numeric: true, align: 'right', render: l => fcfa(l.charges) },
@@ -213,6 +226,7 @@ export default function Stats() {
         <div style={{ padding: '0 var(--gutter-panel) var(--sp-4)' }}>
           <Tabs value={filtre} onChange={setFiltre} style={{ background: 'var(--brume)', borderRadius: 'var(--radius-full)', display: 'inline-flex' }} items={[
             { value: 'toutes', label: 'Toutes', count: stations.length }, { value: 'a_jour', label: 'À jour', count: parEtat('a_jour') },
+            { value: 'recent', label: 'Pas encore aujourd\'hui', count: parEtat('recent') },
             { value: 'en_retard', label: 'En retard', count: parEtat('en_retard') }, { value: 'inactive', label: 'Inactives', count: parEtat('inactive') }]} />
         </div>
         {liste.length ? <>
@@ -229,7 +243,7 @@ export default function Stats() {
             onPage={setPage} onPageSize={s => { setPageSize(s); setPage(1) }} />
         </> : <PanelEmpty icon="fuel" label="Aucune station dans cet état." />}
         <p style={{ font: '400 13px/1.45 var(--font-ui)', color: 'var(--text-muted)', margin: 0, padding: 'var(--sp-4) var(--gutter-panel)' }}>
-          À jour : saisie envoyée aujourd'hui. En retard : dernière saisie il y a moins de 7 jours. Inactive : aucune saisie depuis plus de 7 jours.
+          À jour : saisie envoyée aujourd'hui. Pas encore aujourd'hui : dernière saisie hier ou avant-hier, rien d'anormal tôt dans la journée. En retard : dernière saisie entre 3 et 7 jours. Inactive : aucune saisie depuis plus de 7 jours.
         </p>
       </Panel>
     </div>
