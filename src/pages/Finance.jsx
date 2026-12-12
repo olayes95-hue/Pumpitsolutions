@@ -11,6 +11,7 @@ import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
 import { Button } from '../ds/pumpit/components/core/Button.jsx'
 import { Badge } from '../ds/pumpit/components/core/Badge.jsx'
 import { IconButton } from '../ds/pumpit/components/core/IconButton.jsx'
+import { Icon } from '../ds/pumpit/components/core/Icon.jsx'
 import { Field } from '../ds/pumpit/components/forms/Field.jsx'
 import { Input } from '../ds/pumpit/components/forms/Input.jsx'
 import { Select } from '../ds/pumpit/components/forms/Select.jsx'
@@ -67,6 +68,7 @@ export default function Finance() {
   const [fondsRoulementOuvert, setFondsRoulementOuvert] = useState(false)   // graphe replié par défaut, ouvert en cliquant la tuile "Fonds de roulement"
   const [resultatHisto, setResultatHisto] = useState([])   // resultat_mensuel (migration_v223) — 12 derniers mois
   const [resultatOuvert, setResultatOuvert] = useState(false)   // graphe replié par défaut, ouvert en cliquant la tuile "RÉSULTAT"
+  const [chargesOuvert, setChargesOuvert] = useState(false)   // réutilise resultatHisto (colonne "charges", même donnée que totCharges) — pas de fonction SQL séparée
   const [ventes, setVentes] = useState([])
   const [commissionReelle, setCommissionReelle] = useState([])   // v_commission_reelle_mensuelle — quantité vendue × (prix vente − prix achat), gaz + lubrifiant
   const [commissionSuperette, setCommissionSuperette] = useState([])   // v_commission_superette_mensuelle — idem, supérette (si settings.superette_commission_reelle)
@@ -1019,31 +1021,52 @@ export default function Finance() {
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--sp-4)' }}>
         <Kpi label="Litres carburant" value={Math.round(sum('litres_carburant')).toLocaleString('fr-FR')} unit="L" />
-        {litresSeuilRentabilite != null && (
-          <Kpi label="Seuil de rentabilité" value={Math.round(litresSeuilRentabilite).toLocaleString('fr-FR')} unit="L"
-            sub="litres de carburant à vendre pour couvrir les charges" status={litresActuels >= litresSeuilRentabilite ? 'ok' : 'warn'} />
-        )}
-        {seuilRentabiliteMoyen != null && (
-          <Kpi label="Seuil de rentabilité moyen" value={Math.round(seuilRentabiliteMoyen).toLocaleString('fr-FR')} unit="L"
-            sub={`moyenne des ${seuilsMoisClosCount} derniers mois clos — référence stable, pas le calcul "en direct" ci-dessus`} />
+        {(litresSeuilRentabilite != null || seuilRentabiliteMoyen != null) && (
+          <Kpi label="Seuil de rentabilité"
+            value={Math.round(litresSeuilRentabilite ?? seuilRentabiliteMoyen).toLocaleString('fr-FR')} unit="L"
+            sub={litresSeuilRentabilite != null && seuilRentabiliteMoyen != null
+              ? `litres à vendre pour couvrir les charges — moyenne ${Math.round(seuilRentabiliteMoyen).toLocaleString('fr-FR')} L sur ${seuilsMoisClosCount} derniers mois clos`
+              : litresSeuilRentabilite != null ? 'litres de carburant à vendre pour couvrir les charges'
+              : `moyenne des ${seuilsMoisClosCount} derniers mois clos — référence stable`}
+            status={litresSeuilRentabilite != null ? (litresActuels >= litresSeuilRentabilite ? 'ok' : 'warn') : undefined} />
         )}
         {sum('recettes_mobile_money') > 0 && (
           <Kpi label="Mobile money" value={fcfa(sum('recettes_mobile_money'))} sub="hors espèces — circuit de dépôt séparé" />
         )}
-        <Kpi label="Total charges" value={fcfa(totCharges)} sub={chargesAPayer > 0 ? `dont ${fcfa(chargesAPayer)} à payer` : 'tout payé'}
+        <KpiClicable ouvert={chargesOuvert} onToggle={() => setChargesOuvert(v => !v)}
+          label="Total charges" value={fcfa(totCharges)}
+          sub={chargesAPayer > 0 ? `dont ${fcfa(chargesAPayer)} à payer — cliquer pour l'évolution` : "tout payé — cliquer pour l'évolution"}
           status={chargesAPayer > 0 ? 'warn' : 'ok'} {...cmp(totCharges, totChargesPrev)} />
-        <div onClick={() => setResultatOuvert(v => !v)} role="button" tabIndex={0}
-          onKeyDown={e => e.key === 'Enter' && setResultatOuvert(v => !v)} style={{ cursor: 'pointer' }}>
-          <Kpi label="RÉSULTAT" value={fcfa(resultat)} status={resultat < 0 ? 'alarm' : 'ok'}
-            sub={resultatOuvert ? 'cliquer pour fermer le graphe' : 'cliquer pour voir l\'évolution'} {...cmp(resultat, resultatPrev)} />
-        </div>
-        <div onClick={() => setFondsRoulementOuvert(v => !v)} role="button" tabIndex={0}
-          onKeyDown={e => e.key === 'Enter' && setFondsRoulementOuvert(v => !v)} style={{ cursor: 'pointer' }}>
-          <Kpi label="Fonds de roulement" value={fcfa(situationNette)}
-            sub={fondsRoulementOuvert ? 'actif circulant − passif circulant, à ce jour — cliquer pour fermer le graphe' : 'actif circulant − passif circulant, à ce jour — cliquer pour voir l\'évolution'}
-            status={situationNette < 0 ? 'alarm' : 'ok'} />
-        </div>
+        <KpiClicable ouvert={resultatOuvert} onToggle={() => setResultatOuvert(v => !v)}
+          label="RÉSULTAT" value={fcfa(resultat)} status={resultat < 0 ? 'alarm' : 'ok'}
+          sub={resultatOuvert ? 'cliquer pour fermer le graphe' : "cliquer pour voir l'évolution"} {...cmp(resultat, resultatPrev)} />
+        <KpiClicable ouvert={fondsRoulementOuvert} onToggle={() => setFondsRoulementOuvert(v => !v)}
+          label="Fonds de roulement" value={fcfa(situationNette)}
+          sub={fondsRoulementOuvert ? 'actif circulant − passif circulant, à ce jour — cliquer pour fermer le graphe' : "actif circulant − passif circulant, à ce jour — cliquer pour voir l'évolution"}
+          status={situationNette < 0 ? 'alarm' : 'ok'} />
       </div>
+
+      {chargesOuvert && (
+        <Panel title="Évolution des charges" meta="12 derniers mois">
+          <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
+            Total des charges du mois (même chiffre que la tuile "Total charges" ci-dessus). Le dernier point est le mois en cours, pas encore terminé.
+          </p>
+          {resultatHisto.length > 0 ? (
+            <div style={{ width: '100%', height: 240 }}>
+              <ResponsiveContainer>
+                <LineChart data={resultatHisto} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <XAxis dataKey="mois" fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} />
+                  <YAxis fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} width={64} tickFormatter={v => fcfa(v)} />
+                  <Tooltip contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }}
+                    formatter={v => fcfa(v)} />
+                  <Line type="monotone" dataKey="charges" name="Charges" stroke="var(--rouge)" strokeWidth={2.5}
+                    dot={{ r: 4, fill: 'var(--rouge)' }} activeDot={{ r: 6 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <PanelEmpty icon="trending-up" label="Pas encore assez d'historique pour un graphe" />}
+        </Panel>
+      )}
 
       {resultatOuvert && (
         <Panel title="Évolution du résultat" meta="12 derniers mois">
@@ -1368,6 +1391,21 @@ export default function Finance() {
       </>}
 
       {rapportExport && <RapportSheet rapport={rapportExport} station={current} onDone={() => setRapportExport(null)} />}
+    </div>
+  )
+}
+
+// Tuile KPI cliquable, qui ouvre/ferme un graphe en dessous — contrairement à une Kpi normale,
+// signalée par une icône "graphique" visible en permanence (pas seulement au survol, pour rester
+// visible sur tactile) et un contour en pointillés, pour qu'on sache qu'on peut cliquer dessus
+// (régression signalée : les premières tuiles cliquables de la page n'avaient aucun signe visuel).
+function KpiClicable({ ouvert, onToggle, ...kpiProps }) {
+  return (
+    <div onClick={onToggle} role="button" tabIndex={0} onKeyDown={e => e.key === 'Enter' && onToggle()}
+      style={{ position: 'relative', cursor: 'pointer', border: '1px dashed var(--border-default)', borderRadius: 'var(--radius-2)' }}>
+      <Icon name={ouvert ? 'chevron-down' : 'chart-column'} size={15} color="var(--text-muted)"
+        style={{ position: 'absolute', top: 'var(--sp-3)', right: 'var(--sp-3)', transform: ouvert ? 'rotate(180deg)' : 'none' }} />
+      <Kpi {...kpiProps} />
     </div>
   )
 }
