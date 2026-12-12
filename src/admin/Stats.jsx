@@ -231,8 +231,8 @@ export default function Stats() {
         </div>
         {liste.length ? <>
           <DataTable zebra={false} rows={liste.slice((page - 1) * pageSize, page * pageSize).map(s => ({ ...s, id: s.station_id }))} rowStatus={s => s.etat === 'inactive' ? 'alarm' : s.etat === 'en_retard' ? 'warn' : null} columns={[
-            { key: 'station', header: 'Station', render: s => <b style={{ fontWeight: 600 }}>{s.station}</b> },
-            { key: 'client', header: 'Client' },
+            { key: 'station_nom', header: 'Station', render: s => <b style={{ fontWeight: 600 }}>{s.station_nom}</b> },
+            { key: 'organisation_nom', header: 'Client' },
             { key: 'formule', header: 'Offre', optional: '1', render: s => formules.find(f => f.key === s.formule)?.label || s.formule },
             { key: 'etat', header: 'État', render: s => { const e = ETAT_STATION[s.etat] || ETAT_STATION.inactive; return <Badge tone={e.tone} title={e.aide}>{e.label}</Badge> } },
             { key: 'derniere_saisie', header: 'Dernière saisie', muted: true, optional: '1', render: s => il_y_a(s.derniere_saisie) },
