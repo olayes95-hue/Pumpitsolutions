@@ -16,6 +16,7 @@ export const ALERT_TONES = {
   PERTE_LIVRAISON: { label: 'Perte livraison > 5%', tone: 'alarm' },
   BONS_INEXPLIQUES: { label: 'Bons disparus (inexpliqué)', tone: 'alarm' },
   ECART_PAIEMENT_CARBURANT: { label: 'Paiement carburant ≠ litres déclarés', tone: 'warn' },
+  MANQUE_A_VERSER_MENSUEL: { label: 'Manque à verser du mois', tone: 'alarm' },
   ECART_INVENTAIRE: { label: "Écart d'inventaire", tone: 'alarm' },
   POINT_MANQUANT: { label: 'Point du jour manquant', tone: 'info' },
 }
