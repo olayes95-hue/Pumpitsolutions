@@ -1,9 +1,12 @@
 // Supabase Edge Function : à appeler périodiquement (pg_cron, voir cron.job
 // "purge-photos-compteur-mensuel") — supprime du Storage les photos de compteur
 // (attachments.categorie='compteur', bucket "bordereaux") d'un mois (station, mois) clos
-// depuis au moins 30 jours, si ce mois n'a déclenché AUCUNE des 4 alertes qui s'appuient sur
-// les relevés compteur/cuve : ECART_STOCK, ECART_COMPTEUR, RELEVE_COMPTEUR_MANQUANT,
-// DONNEES_INCOHERENTES (migration_v219). Politique de conservation, pas une correction de bug.
+// depuis au moins 30 jours, si ce mois n'a AUCUNE alerte encore active parmi les 4 qui
+// s'appuient sur les relevés compteur/cuve : ECART_STOCK, ECART_COMPTEUR,
+// RELEVE_COMPTEUR_MANQUANT, DONNEES_INCOHERENTES (migration_v219). Couvre deux cas : aucune
+// de ces alertes n'est jamais sortie ce mois-là, OU elles sont sorties mais ont toutes été
+// marquées traitées (alert_dismissals, écran Alertes) — dans les deux cas, plus rien à
+// vérifier sur ces photos. Politique de conservation, pas une correction de bug.
 //
 // Les lignes attachments ne sont JAMAIS supprimées — seule la photo Storage disparaît,
 // photo_path passe à null et photo_purgee_le garde la trace qu'elle a existé.
@@ -63,10 +66,18 @@ Deno.serve(async (req) => {
     let purges = 0
     for (const { station_id, mois, items } of parMois.values()) {
       const debut = `${mois}-01`, fin = dernierJourDuMois(mois)
-      const { data: alertes, error: aErr } = await sb.from("v_alerts").select("type")
-        .eq("station_id", station_id).gte("report_date", debut).lte("report_date", fin).in("type", TYPES_ECART).limit(1)
+      const { data: alertes, error: aErr } = await sb.from("v_alerts").select("report_date, type")
+        .eq("station_id", station_id).gte("report_date", debut).lte("report_date", fin).in("type", TYPES_ECART)
       if (aErr) return json({ error: aErr.message }, 500)
-      if ((alertes || []).length > 0) continue // au moins un écart ce mois-ci : on garde les photos
+
+      if ((alertes || []).length > 0) {
+        const { data: dismiss, error: dErr } = await sb.from("alert_dismissals").select("report_date, type")
+          .eq("station_id", station_id).gte("report_date", debut).lte("report_date", fin).in("type", TYPES_ECART)
+        if (dErr) return json({ error: dErr.message }, 500)
+        const traitees = new Set((dismiss || []).map(d => `${d.report_date}|${d.type}`))
+        const encoreActives = (alertes || []).some(a => !traitees.has(`${a.report_date}|${a.type}`))
+        if (encoreActives) continue // au moins une alerte pas encore traitée ce mois-ci : on garde les photos
+      }
 
       const paths = items!.map(p => p.photo_path).filter(Boolean) as string[]
       for (let i = 0; i < paths.length; i += 100) {
