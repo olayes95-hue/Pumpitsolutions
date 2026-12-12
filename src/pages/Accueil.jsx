@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useOffre } from '../lib/offre.jsx'
@@ -760,28 +760,34 @@ function PoleLine({ label, value }) {
   )
 }
 
+// Camembert au-dessus, légende en dessous en vraie grille CSS (pastille | nom | valeur | %) —
+// plus seulement centré/aligné proprement quelle que soit la longueur des noms (ancienne version
+// côte à côte + flex "space-between" par ligne, signalée mal alignée une fois les panneaux
+// resserrés à trois par ligne).
 function PoleShare({ data, colors = {}, unit }) {
   const total = data.reduce((s, r) => s + r.value, 0)
   const colorOf = (r, i) => colors[r.name] || SIGNAL_PALETTE[i % SIGNAL_PALETTE.length]
   const fmt = unit ? (v => `${Math.round(v).toLocaleString('fr-FR')} ${unit}`) : fcfa
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-5)', flexWrap: 'wrap' }}>
-      <div style={{ width: 160, height: 160, flex: '0 0 auto' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'var(--sp-4)' }}>
+      <div style={{ width: 150, height: 150, flex: '0 0 auto' }}>
         <ResponsiveContainer>
           <PieChart>
-            <Pie data={data} dataKey="value" nameKey="name" innerRadius={40} outerRadius={78} paddingAngle={2}>
+            <Pie data={data} dataKey="value" nameKey="name" innerRadius={38} outerRadius={72} paddingAngle={2}>
               {data.map((r, i) => <Cell key={i} fill={colorOf(r, i)} />)}
             </Pie>
             <Tooltip formatter={v => fmt(v)} contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }} />
           </PieChart>
         </ResponsiveContainer>
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', flex: '1 1 160px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto auto', columnGap: 'var(--sp-3)', rowGap: 'var(--sp-2)', alignItems: 'center', width: '100%' }}>
         {data.map((r, i) => (
-          <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-3)', font: '400 14px/1.3 var(--font-ui)' }}>
-            <span style={{ color: 'var(--text-body)' }}><span style={{ color: colorOf(r, i) }}>■</span> {r.name}</span>
-            <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{fmt(r.value)} <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>({total ? Math.round(100 * r.value / total) : 0}%)</span></span>
-          </div>
+          <Fragment key={i}>
+            <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 'var(--radius-full)', background: colorOf(r, i), flex: '0 0 auto' }} />
+            <span style={{ font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.name}>{r.name}</span>
+            <span style={{ font: '600 14px/1.3 var(--font-data)', color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{fmt(r.value)}</span>
+            <span style={{ font: '400 13px/1.3 var(--font-data)', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', textAlign: 'right', minWidth: 34 }}>{total ? Math.round(100 * r.value / total) : 0}%</span>
+          </Fragment>
         ))}
       </div>
     </div>
