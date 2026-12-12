@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useOffre } from '../lib/offre.jsx'
@@ -581,7 +581,7 @@ export default function Accueil() {
         </Panel>
 
         <div style={{ display: 'flex', gap: 'var(--sp-6)', flexWrap: 'wrap' }}>
-          <div style={{ flex: '1 1 380px' }}>
+          <div style={{ flex: '1 1 380px', minWidth: 0 }}>
             <Panel title="Aujourd'hui — à faire" meta={frDate(today())} style={{ height: '100%' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
                 {CHECKLIST.map(c => {
@@ -608,7 +608,7 @@ export default function Accueil() {
             </Panel>
           </div>
 
-          <div style={{ flex: '1 1 380px' }}>
+          <div style={{ flex: '1 1 380px', minWidth: 0 }}>
             <Panel title="Alertes récentes" meta={`${alerts.length}`} flush style={{ height: '100%' }}>
               {(joursManquants.length || topAlerts.length)
                 ? <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', padding: 'var(--gutter-panel)' }}>
@@ -616,7 +616,7 @@ export default function Accueil() {
                       <AlertBanner tone="alarm" title={joursManquants.length > 1 ? `${joursManquants.length} jours sans aucune saisie` : 'Jour sans aucune saisie'}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
                           {joursManquants.map(d => (
-                            <div key={d} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-3)' }}>
+                            <div key={d} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-3)' }}>
                               <span>{frDate(d)} — rien envoyé</span><Button size="sm" onClick={() => nav(`/saisie?date=${d}`)}>Rattraper</Button>
                             </div>
                           ))}
@@ -795,14 +795,21 @@ function PoleShare({ data, colors = {}, unit }) {
           </PieChart>
         </ResponsiveContainer>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto auto', columnGap: 'var(--sp-3)', rowGap: 'var(--sp-2)', alignItems: 'center', width: '100%' }}>
+      {/* Nom sur sa propre ligne, jamais tronqué (peut passer à la ligne si besoin) — une
+          grille à colonnes fixes coupait les noms longs à l'ellipse, illisible sur petit écran
+          (signalé par l'utilisateur) ; valeur + part en dessous, alignées entre elles mais plus
+          avec les lignes voisines — la lisibilité du nom prime sur l'alignement colonne par colonne. */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', width: '100%' }}>
         {data.map((r, i) => (
-          <Fragment key={i}>
-            <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 'var(--radius-full)', background: colorOf(r, i), flex: '0 0 auto' }} />
-            <span style={{ font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.name}>{r.name}</span>
-            <span style={{ font: '600 14px/1.3 var(--font-data)', color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{fmt(r.value)}</span>
-            <span style={{ font: '400 13px/1.3 var(--font-data)', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', textAlign: 'right', minWidth: 34 }}>{total ? Math.round(100 * r.value / total) : 0}%</span>
-          </Fragment>
+          <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
+              <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 'var(--radius-full)', background: colorOf(r, i), flex: '0 0 auto' }} />
+              <span style={{ font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{r.name}</span>
+            </div>
+            <div style={{ paddingLeft: 'calc(10px + var(--sp-2))', font: '600 14px/1.3 var(--font-data)', color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+              {fmt(r.value)} <span style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)' }}>({total ? Math.round(100 * r.value / total) : 0}%)</span>
+            </div>
+          </div>
         ))}
       </div>
     </div>
