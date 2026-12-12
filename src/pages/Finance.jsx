@@ -65,6 +65,8 @@ export default function Finance() {
   const [tresorerieConsolidee, setTresorerieConsolidee] = useState(null)
   const [fondsRoulementHisto, setFondsRoulementHisto] = useState([])   // fonds_roulement_mensuel (migration_v222) — 12 derniers mois, pour le graphe d'évolution
   const [fondsRoulementOuvert, setFondsRoulementOuvert] = useState(false)   // graphe replié par défaut, ouvert en cliquant la tuile "Fonds de roulement"
+  const [resultatHisto, setResultatHisto] = useState([])   // resultat_mensuel (migration_v223) — 12 derniers mois
+  const [resultatOuvert, setResultatOuvert] = useState(false)   // graphe replié par défaut, ouvert en cliquant la tuile "RÉSULTAT"
   const [ventes, setVentes] = useState([])
   const [commissionReelle, setCommissionReelle] = useState([])   // v_commission_reelle_mensuelle — quantité vendue × (prix vente − prix achat), gaz + lubrifiant
   const [commissionSuperette, setCommissionSuperette] = useState([])   // v_commission_superette_mensuelle — idem, supérette (si settings.superette_commission_reelle)
@@ -175,6 +177,13 @@ export default function Finance() {
     if (!stationId || vueConsolidee) { setFondsRoulementHisto([]); return }
     supabase.rpc('fonds_roulement_mensuel', { p_station_id: stationId, p_mois_historique: 12 }).then(({ data, error }) => {
       if (!error) setFondsRoulementHisto(data || [])
+    })
+  }, [stationId, vueConsolidee])
+  // Graphe d'évolution du résultat — même principe, indépendant de load().
+  useEffect(() => {
+    if (!stationId || vueConsolidee) { setResultatHisto([]); return }
+    supabase.rpc('resultat_mensuel', { p_station_id: stationId, p_mois_historique: 12 }).then(({ data, error }) => {
+      if (!error) setResultatHisto(data || [])
     })
   }, [stationId, vueConsolidee])
   // Rafraîchit automatiquement si une saisie change pendant que la page est ouverte (ex. une
@@ -1023,7 +1032,11 @@ export default function Finance() {
         )}
         <Kpi label="Total charges" value={fcfa(totCharges)} sub={chargesAPayer > 0 ? `dont ${fcfa(chargesAPayer)} à payer` : 'tout payé'}
           status={chargesAPayer > 0 ? 'warn' : 'ok'} {...cmp(totCharges, totChargesPrev)} />
-        <Kpi label="RÉSULTAT" value={fcfa(resultat)} status={resultat < 0 ? 'alarm' : 'ok'} {...cmp(resultat, resultatPrev)} />
+        <div onClick={() => setResultatOuvert(v => !v)} role="button" tabIndex={0}
+          onKeyDown={e => e.key === 'Enter' && setResultatOuvert(v => !v)} style={{ cursor: 'pointer' }}>
+          <Kpi label="RÉSULTAT" value={fcfa(resultat)} status={resultat < 0 ? 'alarm' : 'ok'}
+            sub={resultatOuvert ? 'cliquer pour fermer le graphe' : 'cliquer pour voir l\'évolution'} {...cmp(resultat, resultatPrev)} />
+        </div>
         <div onClick={() => setFondsRoulementOuvert(v => !v)} role="button" tabIndex={0}
           onKeyDown={e => e.key === 'Enter' && setFondsRoulementOuvert(v => !v)} style={{ cursor: 'pointer' }}>
           <Kpi label="Fonds de roulement" value={fcfa(situationNette)}
@@ -1031,6 +1044,30 @@ export default function Finance() {
             status={situationNette < 0 ? 'alarm' : 'ok'} />
         </div>
       </div>
+
+      {resultatOuvert && (
+        <Panel title="Évolution du résultat" meta="12 derniers mois">
+          <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
+            Bénéfice (ou perte) du mois, calculé comme le Compte de résultat ci-dessous. Le dernier point est le mois en cours, pas encore terminé — il bougera encore d'ici la fin du mois.
+          </p>
+          {resultatHisto.length > 0 ? (
+            <div style={{ width: '100%', height: 240 }}>
+              <ResponsiveContainer>
+                <LineChart data={resultatHisto} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <XAxis dataKey="mois" fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} />
+                  <YAxis fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} width={64} tickFormatter={v => fcfa(v)} />
+                  <Tooltip contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }}
+                    formatter={v => fcfa(v)} />
+                  <ReferenceLine y={0} stroke="var(--border-default)" />
+                  <Line type="monotone" dataKey="resultat" name="Résultat" stroke="var(--vert-pump)" strokeWidth={2.5}
+                    dot={({ cx, cy, payload, key }) => <circle key={key} cx={cx} cy={cy} r={4} fill={payload.resultat < 0 ? 'var(--rouge)' : 'var(--vert-pump)'} />}
+                    activeDot={{ r: 6 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          ) : <PanelEmpty icon="trending-up" label="Pas encore assez d'historique pour un graphe" />}
+        </Panel>
+      )}
 
       {fondsRoulementOuvert && (
         <Panel title="Évolution du fonds de roulement" meta="12 derniers mois">
