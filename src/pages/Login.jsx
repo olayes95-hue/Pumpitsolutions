@@ -61,11 +61,16 @@ export default function Login() {
     } finally { setBusy(false) }
   }
 
-  const link = { cursor: 'pointer', background: 'none', border: 0, padding: 0, color: 'var(--text-link)', font: '600 14px/1.4 var(--font-ui)' }
+  // Couleur locale, plus sombre que --text-link (le jeton global, utilisé partout ailleurs) :
+  // audit Lighthouse (Lot 6, accessibilité) a mesuré un contraste de 4,22 sur ces boutons de
+  // 13-14px — sous le seuil WCAG AA de 4,5 pour du texte de cette taille. Corrigé ici
+  // seulement (pas le jeton global, qui aurait un effet sur tous les liens de l'app — hors
+  // scope de cet audit, à son propre lot si besoin).
+  const link = { cursor: 'pointer', background: 'none', border: 0, padding: 0, color: '#00753f', font: '600 14px/1.4 var(--font-ui)' }
 
   return (
     <Viewport>
-      <div className="pi-auth">
+      <main className="pi-auth">
         <div className="pi-auth-brand">
           <Logo variant="inverse" />
           <div>
@@ -127,7 +132,7 @@ export default function Login() {
             </p>
           </div>
         </div>
-      </div>
+      </main>
     </Viewport>
   )
 }
