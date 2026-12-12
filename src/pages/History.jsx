@@ -41,6 +41,7 @@ export default function History() {
   const nav = useNavigate()
   const [rows, setRows] = useState([])
   const [recon, setRecon] = useState({})   // recon[date][pole_groupe] (v_pole_recon_jour)
+  const [ecartAlertDates, setEcartAlertDates] = useState(new Set())   // jours avec VERSEMENT_INCOMPLET actif dans v_alerts — source de vérité pour "Jours avec écart", voir dayStatus
   const [attCompteurByDate, setAttCompteurByDate] = useState({})   // {date: nb photos compteur}
   const [expByDate, setExpByDate] = useState({})   // {date: [{montant,non_cash,photo_path}]}
   const [depByDate, setDepByDate] = useState({})   // {date: [{montant,photo_path}]}
@@ -61,7 +62,7 @@ export default function History() {
     // Borne d'historique (~20 mois) : évite de recalculer v_pole_recon_jour sur TOUT l'historique
     // (3 lignes/jour × sous-requêtes imbriquées). Les 5 requêtes partent en parallèle (avant : en série).
     const CUTOFF = new Date(Date.now() - 600 * 864e5).toISOString().slice(0, 10)
-    const [m, cr, at, exp, dep] = await Promise.all([
+    const [m, cr, at, exp, dep, al] = await Promise.all([
       supabase.from('v_report_metrics').select('*').eq('station_id', stationId).gte('report_date', CUTOFF).order('report_date', { ascending: false }).limit(600),
       // 3 lignes/jour (une par pôle) : sans tri+limite explicites, la limite par défaut de l'API
       // (1000 lignes) pouvait tronquer arbitrairement — des jours récents disparaissaient de
@@ -70,10 +71,16 @@ export default function History() {
       supabase.from('attachments').select('report_date,categorie').eq('station_id', stationId).gte('report_date', CUTOFF),
       supabase.from('expenses').select('report_date,montant,non_cash,photo_path').eq('station_id', stationId).gte('report_date', CUTOFF),
       supabase.from('deposits').select('report_date,montant,photo_path').eq('station_id', stationId).gte('report_date', CUTOFF),
+      // "Jours avec écart" doit dire la même chose que l'écran Alertes, pas recalculer à sa façon
+      // (régression trouvée : v_pole_recon_jour seul ignore la consolidation mensuelle du manque
+      // à verser — un jour pouvait rester marqué "écart" ici alors que l'alerte correspondante a
+      // disparu de v_alerts, ou l'inverse). v_alerts fait foi.
+      supabase.from('v_alerts').select('report_date').eq('station_id', stationId).eq('type', 'VERSEMENT_INCOMPLET').gte('report_date', CUTOFF),
     ])
     setRows(m.data || [])
     const cmap = {}; for (const c of (cr.data || [])) { (cmap[c.report_date] = cmap[c.report_date] || {})[c.pole_groupe] = c }
     setRecon(cmap)
+    setEcartAlertDates(new Set((al.data || []).map(a => a.report_date)))
     // Un jour "avec photos" ne veut rien dire en soi (il suffit d'UNE photo, même hors sujet, pour
     // que ce soit vrai) — ce qui compte, c'est que CHAQUE preuve exigée soit là : une photo par
     // compteur rempli, un justificatif par dépense cash, un bordereau par versement.
@@ -109,18 +116,13 @@ export default function History() {
     (year === 'all' || r.report_date.slice(0, 4) === year) &&
     (month === 'all' || r.report_date.slice(5, 7) === month)), [rows, year, month])
 
-  // Statut du jour = pire cas des 3 pôles (carburant / gaz+lub / supérette) — sert au résumé,
-  // au filtre rapide et au badge de la colonne "Statut" du tableau allégé.
-  const dayStatus = (r) => {
-    const g = recon[r.report_date] || {}
-    const states = [
-      poleState(g.carburant, g.carburant?.espece),
-      poleState(g.gaz_lub, N(r.gaz_espece) + N(r.lubrifiant_espece)),
-      poleState(g.superette, r.superette_espece),
-    ]
-    if (states.includes('ecart')) return 'ecart'
-    return 'ok'
-  }
+  // Statut du jour = y a-t-il une alerte VERSEMENT_INCOMPLET active pour ce jour dans v_alerts ?
+  // Sert au résumé ("Jours avec écart") et au filtre rapide. Se fie à v_alerts plutôt qu'à son
+  // propre recalcul (ancien comportement, un poleState() par pôle, supprimé — les colonnes Écart
+  // par pôle plus bas gardent leur propre calcul JSX, un détail chiffré légitime, pas une alerte)
+  // — sinon ce compteur peut dire "écart" un jour où l'écran Alertes, lui, a déjà résolu/masqué l'alerte (consolidation
+  // mensuelle du manque à verser), ou l'inverse. Un seul juge pour "y a-t-il une alerte", v_alerts.
+  const dayStatus = (r) => ecartAlertDates.has(r.report_date) ? 'ecart' : 'ok'
   // Complet = TOUTES les preuves exigées sont là (une photo par compteur rempli, un justificatif
   // par dépense cash, un bordereau par versement) — pas juste "au moins une photo ce jour-là".
   const photosOk = (r) => {
@@ -348,21 +350,6 @@ export default function History() {
   )
 }
 
-// poleState : état d'un pôle pour un jour donné, réutilisé par le résumé/filtre rapide et le
-// badge Statut du tableau. Distinct de caCell/verseCell/ecartCell (JSX) — ici juste un mot-clé.
-function poleState(g, espece) {
-  // Tout manque réel (écart > 0) compte, pas seulement au-delà d'un seuil de tolérance —
-  // l'épsilon (0.5) n'est là que pour absorber le bruit d'arrondi flottant, pas pour masquer
-  // un vrai manque de quelques centaines de francs.
-  if (g && N(g.nb_cloture) > 0 && g.ecart != null) return N(g.ecart) > 0.5 ? 'ecart' : 'ok'
-  if (g?.couvert) return 'ok'
-  // Pas de statut "en attente" neutre : un jour non couvert par aucune période, avec de la
-  // caisse déclarée, N'A PAS ENCORE été versé — c'est un écart réel (= toute la caisse), pas
-  // une situation d'attente à part. Il pourra redescendre à 0 plus tard si une période vient
-  // le couvrir et se clôture sans manque.
-  if (N(espece) > 0) return 'ecart'
-  return null
-}
 
 // CA affiché = toujours le déclaré du SEUL jour, jamais le cumul de la période versée —
 // sinon le jour de clôture affiche un montant qui ne correspond à aucune saisie du gérant
