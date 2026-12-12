@@ -20,6 +20,7 @@ import { AlertBanner } from '../ds/pumpit/components/feedback/AlertBanner.jsx'
 import { DataTable } from '../ds/pumpit/components/data/DataTable.jsx'
 import { EvidenceUpload } from '../ds/pumpit/components/evidence/EvidenceUpload.jsx'
 import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
+import { BarChart, Bar, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 import { Kpi } from '../lib/Kpi.jsx'
 import RapportSheet from '../components/RapportSheet.jsx'
 import DettesPersonnel from '../components/DettesPersonnel.jsx'
@@ -62,6 +63,7 @@ export default function Finance() {
   // requêtes totalement séparés de tout le reste de la page, qui garde sa station active comme avant.
   const [consolideRows, setConsolideRows] = useState([])   // par station : {station_id, produits, totCharges, resultat}
   const [tresorerieConsolidee, setTresorerieConsolidee] = useState(null)
+  const [fondsRoulementHisto, setFondsRoulementHisto] = useState([])   // fonds_roulement_mensuel (migration_v222) — 12 derniers mois, pour le graphe d'évolution
   const [ventes, setVentes] = useState([])
   const [commissionReelle, setCommissionReelle] = useState([])   // v_commission_reelle_mensuelle — quantité vendue × (prix vente − prix achat), gaz + lubrifiant
   const [commissionSuperette, setCommissionSuperette] = useState([])   // v_commission_superette_mensuelle — idem, supérette (si settings.superette_commission_reelle)
@@ -165,6 +167,15 @@ export default function Finance() {
     setGazPromoReceptions(gpr.data || [])
   }
   useEffect(() => { load() }, [stationId])
+  // Graphe d'évolution du fonds de roulement — indépendant de load() (12 derniers mois fixes,
+  // pas du mois/année choisi dans le sélecteur de période de la page), et sans objet en vue
+  // consolidée (la fonction attend une seule station).
+  useEffect(() => {
+    if (!stationId || vueConsolidee) { setFondsRoulementHisto([]); return }
+    supabase.rpc('fonds_roulement_mensuel', { p_station_id: stationId, p_mois_historique: 12 }).then(({ data, error }) => {
+      if (!error) setFondsRoulementHisto(data || [])
+    })
+  }, [stationId, vueConsolidee])
   // Rafraîchit automatiquement si une saisie change pendant que la page est ouverte (ex. une
   // livraison réceptionnée plus tard dans la journée) — sinon le résumé/KPIs restent figés sur
   // l'état du chargement initial jusqu'à ce que quelqu'un rouvre la page ou change le mois.
@@ -1198,8 +1209,29 @@ export default function Finance() {
           </div>
         </div>
         <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 'var(--sp-4)', marginBottom: 0 }}>
-          "Bons en cours", "Stock carburant" et "Commandes en cours" reflètent la valeur à aujourd'hui (pas d'historique disponible pour une date passée).
+          "NCE gaz promo à retourner" reflète la valeur à aujourd'hui (pas d'historique disponible pour une date passée) — les autres lignes sont recalculées mois par mois dans le graphe ci-dessous.
         </p>
+      </Panel>
+
+      <Panel title="Évolution du fonds de roulement" meta="12 derniers mois">
+        <p style={{ font: '400 13px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
+          Même calcul que le bilan ci-dessus (actif circulant − passif circulant), reconstitué à la fin de chaque mois passé. Le dernier mois correspond à aujourd'hui, pas à une fin de mois — il bougera encore d'ici la fin du mois en cours.
+        </p>
+        {fondsRoulementHisto.length > 0 ? (
+          <div style={{ width: '100%', height: 240 }}>
+            <ResponsiveContainer>
+              <BarChart data={fondsRoulementHisto} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <XAxis dataKey="mois" fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} />
+                <YAxis fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} width={64} tickFormatter={v => fcfa(v)} />
+                <Tooltip contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }}
+                  formatter={v => fcfa(v)} />
+                <Bar dataKey="fonds_roulement" name="Fonds de roulement" radius={[5, 5, 0, 0]}>
+                  {fondsRoulementHisto.map((r, i) => <Cell key={i} fill={r.fonds_roulement < 0 ? 'var(--rouge)' : 'var(--vert-pump)'} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        ) : <PanelEmpty icon="trending-up" label="Pas encore assez d'historique pour un graphe" />}
       </Panel>
       </>}
 
