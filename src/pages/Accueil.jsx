@@ -21,6 +21,7 @@ import { AlertBanner } from '../ds/pumpit/components/feedback/AlertBanner.jsx'
 import { DataTable } from '../ds/pumpit/components/data/DataTable.jsx'
 import { GaugeBar } from '../ds/pumpit/components/data/GaugeBar.jsx'
 import { Kpi } from '../lib/Kpi.jsx'
+import { KpiClicable } from '../lib/KpiClicable.jsx'
 
 // ============================================================
 // Fusion de "Journal de bord" (ce qu'il faut faire aujourd'hui) et "Tableau de
@@ -38,7 +39,6 @@ import { Kpi } from '../lib/Kpi.jsx'
 // ============================================================
 
 const N = (v) => (v ? Number(v) : 0)
-const YEAR_TONE = (d) => d == null ? undefined : d < 3 ? 'alarm' : d < 6 ? 'warn' : 'ok'
 const POLE_COLORS = { Carburant: 'var(--act-carburants)', Lubrifiant: 'var(--act-lubrifiants)', Gaz: 'var(--act-gaz)', Supérette: 'var(--act-superette)' }
 const SIGNAL_PALETTE = ['var(--act-carburants)', 'var(--act-lubrifiants)', 'var(--act-gaz)', 'var(--act-superette)', 'var(--act-lavage)', 'var(--nuit)', 'var(--sauge)', 'var(--ardoise)']
 
@@ -96,8 +96,8 @@ export default function Accueil() {
   const [gazEtats, setGazEtats] = useState([])
   const [ecartJauge, setEcartJauge] = useState(null)
   const [stockParStation, setStockParStation] = useState([])
-  const [refreshedAt, setRefreshedAt] = useState('')
   const [showGazDetail, setShowGazDetail] = useState(false)
+  const [showEcartDetail, setShowEcartDetail] = useState(false)
   const [alerts, setAlerts] = useState([])
 
   // ----- "Aujourd'hui" (ex-Journal de bord) -----
@@ -153,7 +153,6 @@ export default function Accueil() {
       return { ...r, station_nom: nomStation(r.station_id), jours_essence: sf1?.jours_essence, jours_gasoil: sf1?.jours_gasoil, ecart_ess_cumule: ej1?.ecart_ess_cumule, ecart_gas_cumule: ej1?.ecart_gas_cumule }
     }))
     setGazEtats(ge.data || [])
-    setRefreshedAt(new Date().toLocaleTimeString('fr-FR'))
   }
 
   // Stock + alertes (60 jours glissants, pas le mois calendaire — voir migration historique du
@@ -375,8 +374,6 @@ export default function Accueil() {
   const topAlerts = otherAlerts.slice(0, 5)
   const nombreMachines = Math.min(MAX_MACHINES, Math.max(1, N(current?.nombre_machines) || 4))
   const pumps = machineNums(nombreMachines).map(n => ({ n, eStatus: pumpStatus(pumpRows, `e${n}`, pompeInactiveApres), gStatus: pumpStatus(pumpRows, `g${n}`, pompeInactiveApres) }))
-  const nbActives = pumps.reduce((s, p) => s + (p.eStatus === 'active' ? 1 : 0) + (p.gStatus === 'active' ? 1 : 0), 0)
-  const nbInactives = pumps.reduce((s, p) => s + (p.eStatus === 'inactive' ? 1 : 0) + (p.gStatus === 'inactive' ? 1 : 0), 0)
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-6)' }}>
@@ -399,11 +396,55 @@ export default function Accueil() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--sp-4)' }}>
           <Kpi label="Manque à verser (mois)" value={fcfa(manqueTotal)} status={manqueTotal > 0 ? 'alarm' : 'ok'} />
           <Kpi label="Pertes carburant (mois)" value={pertes?.perte_na_montant ? fcfa(pertes.perte_na_montant) : fcfa(0)} status={N(pertes?.perte_na_montant) > 0 ? 'alarm' : 'ok'} sub={pertes?.perte_na_litres ? `${Math.round(N(pertes.perte_na_litres)).toLocaleString('fr-FR')} L hors seuil` : ''} />
-          <Kpi label="Pompes actives" value={`${nbActives}/${pumps.length * 2}`} status={nbInactives > 0 ? 'alarm' : 'ok'} sub={nbInactives > 0 ? `${nbInactives} hors service` : ''} />
           <Kpi label="Bons en cours" value={stock?.bons_restant != null ? fcfa(stock.bons_restant) : '—'}
             sub={N(stock?.bons_utilises_depuis) > 0 ? `dont ${fcfa(stock.bons_utilises_depuis)} engagés en commandes` : ''}
             status={stock?.bons_restant != null && stock.bons_restant < 0 ? 'alarm' : undefined} />
+          {gazEtats.length > 0 && (
+            <KpiClicable ouvert={showGazDetail} onToggle={() => setShowGazDetail(v => !v)} icon="chevron-down"
+              label="Bouteilles gaz" value={gazEtats.reduce((s, g) => s + N(g.pleines_stock), 0)} unit="pleines"
+              sub={`${gazEtats.reduce((s, g) => s + N(g.vides_stock), 0)} vides · ${gazEtats.reduce((s, g) => s + N(g.consignees_circulation), 0)} consignées`} />
+          )}
+          {has('ecart_jauge') && ecartJauge && (ecartJauge.ecart_ess_cumule != null || ecartJauge.ecart_gas_cumule != null) && (
+            vueConsolidee && stockParStation.length > 0 ? (
+              <KpiClicable ouvert={showEcartDetail} onToggle={() => setShowEcartDetail(v => !v)} icon="chevron-down"
+                label="Écart de jauge (cumulé ce mois)"
+                value={`${N(ecartJauge.ecart_ess_cumule) > 0 ? '+' : ''}${Math.round(N(ecartJauge.ecart_ess_cumule))} L ess.`}
+                sub={`Gasoil : ${N(ecartJauge.ecart_gas_cumule) > 0 ? '+' : ''}${Math.round(N(ecartJauge.ecart_gas_cumule))} L`}
+                status={(Math.abs(N(ecartJauge.ecart_ess_cumule)) > 300 || Math.abs(N(ecartJauge.ecart_gas_cumule)) > 300) ? 'alarm' : 'ok'} />
+            ) : (
+              <Kpi label="Écart de jauge (cumulé ce mois)"
+                value={`${N(ecartJauge.ecart_ess_cumule) > 0 ? '+' : ''}${Math.round(N(ecartJauge.ecart_ess_cumule))} L ess.`}
+                sub={`Gasoil : ${N(ecartJauge.ecart_gas_cumule) > 0 ? '+' : ''}${Math.round(N(ecartJauge.ecart_gas_cumule))} L`}
+                status={(Math.abs(N(ecartJauge.ecart_ess_cumule)) > 300 || Math.abs(N(ecartJauge.ecart_gas_cumule)) > 300) ? 'alarm' : 'ok'} />
+            )
+          )}
         </div>
+        {showGazDetail && gazEtats.length > 0 && (
+          <Panel title="Stock de gaz par taille" flush>
+            <div style={{ padding: 'var(--gutter-panel)' }}>
+              <DataTable columns={[
+                { key: 'taille', header: 'Taille', render: g => g.taille },
+                { key: 'pleines', header: 'Pleines', numeric: true, align: 'right', render: g => Math.round(N(g.pleines_stock)) },
+                { key: 'vides', header: 'Vides', numeric: true, align: 'right', render: g => N(g.vides_stock) },
+                { key: 'consignees', header: 'Consignées en circulation', numeric: true, align: 'right', render: g => N(g.consignees_circulation) },
+                { key: 'consigne_f', header: 'Consigne nette (F)', numeric: true, align: 'right', render: g => fcfa(g.consigne_nette_f) },
+              ]} rows={[...gazEtatsAgg].sort((a, b) => parseInt(a.taille) - parseInt(b.taille)).map(g => ({ ...g, id: g.taille }))} />
+            </div>
+          </Panel>
+        )}
+        {showEcartDetail && vueConsolidee && stockParStation.length > 0 && (
+          <Panel title="Autonomie & écart de jauge par station" meta="ne s'additionnent pas, affichés séparément" flush>
+            <div style={{ padding: 'var(--gutter-panel)' }}>
+              <DataTable columns={[
+                { key: 'station_nom', header: 'Station' },
+                { key: 'jours_essence', header: 'Autonomie essence', numeric: true, align: 'right', render: r => r.jours_essence != null ? `${r.jours_essence} j` : '—' },
+                { key: 'jours_gasoil', header: 'Autonomie gasoil', numeric: true, align: 'right', render: r => r.jours_gasoil != null ? `${r.jours_gasoil} j` : '—' },
+                { key: 'ecart_ess_cumule', header: 'Écart jauge essence', numeric: true, align: 'right', render: r => r.ecart_ess_cumule != null ? `${N(r.ecart_ess_cumule) > 0 ? '+' : ''}${Math.round(N(r.ecart_ess_cumule))} L` : '—' },
+                { key: 'ecart_gas_cumule', header: 'Écart jauge gasoil', numeric: true, align: 'right', render: r => r.ecart_gas_cumule != null ? `${N(r.ecart_gas_cumule) > 0 ? '+' : ''}${Math.round(N(r.ecart_gas_cumule))} L` : '—' },
+              ]} rows={stockParStation.map(r => ({ ...r, id: r.station_id }))} />
+            </div>
+          </Panel>
+        )}
 
         <div style={{ display: 'flex', gap: 'var(--sp-6)', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 280px' }}>
@@ -505,54 +546,6 @@ export default function Accueil() {
       </>}
 
       {vue === 'performance' && peutPerformance && <>
-        <SectionLabel>Stock & autonomie</SectionLabel>
-        <Panel title="Stock en temps réel & autonomie" status="accent" meta={`maj ${refreshedAt}`} actions={<Button size="sm" onClick={loadStock}>Rafraîchir</Button>}>
-          {!stock ? <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>Pas encore de stock saisi.</p> : (<>
-            <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>Dernière saisie : {frDate(stock.derniere_date)} — essence, gasoil et bons en cours : voir la vue Aujourd'hui.</p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-4)' }}>
-              <Kpi label="Bouteilles gaz — pleines" value={gazEtats.reduce((s, g) => s + N(g.pleines_stock), 0)} unit="b." />
-              <Kpi label="Bouteilles gaz — vides" value={gazEtats.reduce((s, g) => s + N(g.vides_stock), 0)} unit="b." />
-              <Kpi label="Bouteilles gaz — consignées" value={gazEtats.reduce((s, g) => s + N(g.consignees_circulation), 0)} unit="b." sub="en circulation chez des clients" />
-              {has('ecart_jauge') && ecartJauge?.ecart_ess_cumule != null && (
-                <Kpi label="Écart de jauge — essence" value={`${N(ecartJauge.ecart_ess_cumule) > 0 ? '+' : ''}${Math.round(N(ecartJauge.ecart_ess_cumule))}`} unit="L" sub="cuve déclarée − stock théorique, cumulé ce mois" status={Math.abs(N(ecartJauge.ecart_ess_cumule)) > 300 ? 'alarm' : 'ok'} />
-              )}
-              {has('ecart_jauge') && ecartJauge?.ecart_gas_cumule != null && (
-                <Kpi label="Écart de jauge — gasoil" value={`${N(ecartJauge.ecart_gas_cumule) > 0 ? '+' : ''}${Math.round(N(ecartJauge.ecart_gas_cumule))}`} unit="L" sub="cuve déclarée − stock théorique, cumulé ce mois" status={Math.abs(N(ecartJauge.ecart_gas_cumule)) > 300 ? 'alarm' : 'ok'} />
-              )}
-            </div>
-            {gazEtats.length > 0 && (
-              <div style={{ marginTop: 'var(--sp-5)' }}>
-                <Button size="sm" onClick={() => setShowGazDetail(v => !v)}>{showGazDetail ? 'Masquer le détail par taille' : 'Voir le détail du stock de gaz par taille'}</Button>
-                {showGazDetail && (
-                  <div style={{ marginTop: 'var(--sp-3)' }}>
-                    <DataTable columns={[
-                      { key: 'taille', header: 'Taille', render: g => g.taille },
-                      { key: 'pleines', header: 'Pleines', numeric: true, align: 'right', render: g => Math.round(N(g.pleines_stock)) },
-                      { key: 'vides', header: 'Vides', numeric: true, align: 'right', render: g => N(g.vides_stock) },
-                      { key: 'consignees', header: 'Consignées en circulation', numeric: true, align: 'right', render: g => N(g.consignees_circulation) },
-                      { key: 'consigne_f', header: 'Consigne nette (F)', numeric: true, align: 'right', render: g => fcfa(g.consigne_nette_f) },
-                    ]} rows={[...gazEtatsAgg].sort((a, b) => parseInt(a.taille) - parseInt(b.taille)).map(g => ({ ...g, id: g.taille }))} />
-                  </div>
-                )}
-              </div>
-            )}
-            {vueConsolidee && stockParStation.length > 0 && (
-              <div style={{ marginTop: 'var(--sp-5)' }}>
-                <div style={{ font: 'var(--fw-semibold) 13px/1.25 var(--font-ui)', color: 'var(--text-muted)', marginBottom: 'var(--sp-3)' }}>Autonomie & écart de jauge par station (ne s'additionnent pas, affichés séparément)</div>
-                <DataTable columns={[
-                  { key: 'station_nom', header: 'Station' },
-                  { key: 'jours_essence', header: 'Autonomie essence', numeric: true, align: 'right', render: r => r.jours_essence != null ? `${r.jours_essence} j` : '—' },
-                  { key: 'jours_gasoil', header: 'Autonomie gasoil', numeric: true, align: 'right', render: r => r.jours_gasoil != null ? `${r.jours_gasoil} j` : '—' },
-                  ...(has('ecart_jauge') ? [
-                    { key: 'ecart_ess_cumule', header: 'Écart jauge essence', numeric: true, align: 'right', render: r => r.ecart_ess_cumule != null ? `${N(r.ecart_ess_cumule) > 0 ? '+' : ''}${Math.round(N(r.ecart_ess_cumule))} L` : '—' },
-                    { key: 'ecart_gas_cumule', header: 'Écart jauge gasoil', numeric: true, align: 'right', render: r => r.ecart_gas_cumule != null ? `${N(r.ecart_gas_cumule) > 0 ? '+' : ''}${Math.round(N(r.ecart_gas_cumule))} L` : '—' },
-                  ] : []),
-                ]} rows={stockParStation.map(r => ({ ...r, id: r.station_id }))} />
-              </div>
-            )}
-          </>)}
-        </Panel>
-
         <Panel bodyStyle={{ display: 'none' }} actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-3)', paddingBottom: 'var(--gutter-panel)' }}>
             <PeriodPicker multiple={false} years={year === 'all' ? [] : [year]} months={month === 'all' ? [] : [month]}

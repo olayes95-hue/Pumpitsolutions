@@ -11,7 +11,6 @@ import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
 import { Button } from '../ds/pumpit/components/core/Button.jsx'
 import { Badge } from '../ds/pumpit/components/core/Badge.jsx'
 import { IconButton } from '../ds/pumpit/components/core/IconButton.jsx'
-import { Icon } from '../ds/pumpit/components/core/Icon.jsx'
 import { Field } from '../ds/pumpit/components/forms/Field.jsx'
 import { Input } from '../ds/pumpit/components/forms/Input.jsx'
 import { Select } from '../ds/pumpit/components/forms/Select.jsx'
@@ -23,6 +22,7 @@ import { EvidenceUpload } from '../ds/pumpit/components/evidence/EvidenceUpload.
 import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
 import { LineChart, Line, ReferenceLine, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts'
 import { Kpi } from '../lib/Kpi.jsx'
+import { KpiClicable } from '../lib/KpiClicable.jsx'
 import RapportSheet from '../components/RapportSheet.jsx'
 import DettesPersonnel from '../components/DettesPersonnel.jsx'
 
@@ -1391,21 +1391,6 @@ export default function Finance() {
       </>}
 
       {rapportExport && <RapportSheet rapport={rapportExport} station={current} onDone={() => setRapportExport(null)} />}
-    </div>
-  )
-}
-
-// Tuile KPI cliquable, qui ouvre/ferme un graphe en dessous — contrairement à une Kpi normale,
-// signalée par une icône "graphique" visible en permanence (pas seulement au survol, pour rester
-// visible sur tactile) et un contour en pointillés, pour qu'on sache qu'on peut cliquer dessus
-// (régression signalée : les premières tuiles cliquables de la page n'avaient aucun signe visuel).
-function KpiClicable({ ouvert, onToggle, ...kpiProps }) {
-  return (
-    <div onClick={onToggle} role="button" tabIndex={0} onKeyDown={e => e.key === 'Enter' && onToggle()}
-      style={{ position: 'relative', cursor: 'pointer', border: '1px dashed var(--border-default)', borderRadius: 'var(--radius-2)' }}>
-      <Icon name={ouvert ? 'chevron-down' : 'chart-column'} size={15} color="var(--text-muted)"
-        style={{ position: 'absolute', top: 'var(--sp-3)', right: 'var(--sp-3)', transform: ouvert ? 'rotate(180deg)' : 'none' }} />
-      <Kpi {...kpiProps} />
     </div>
   )
 }
