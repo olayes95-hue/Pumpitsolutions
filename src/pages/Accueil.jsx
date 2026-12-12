@@ -117,7 +117,7 @@ export default function Accueil() {
   const [year, setYear] = useState(td.slice(0, 4))
   const [month, setMonth] = useState(td.slice(5, 7))
   const [openRecon, setOpenRecon] = useState(false)
-  const [polePeriod, setPolePeriod] = useState({ dr: [], recon: [], exp: [], sup: [], lub: [] })
+  const [polePeriod, setPolePeriod] = useState({ dr: [], exp: [], sup: [], lub: [] })
   const [charges, setCharges] = useState([])
   const [gazPrices, setGazPrices] = useState({})
   const [lubPrices, setLubPrices] = useState({})
@@ -262,14 +262,13 @@ export default function Accueil() {
     if (!stationIdsActifs.length) return
     const { from, to } = periodBounds(year, month)
     ;(async () => {
-      const [dr, recon, exp, sup, lub] = await Promise.all([
+      const [dr, exp, sup, lub] = await Promise.all([
         supabase.from('daily_reports').select('ess_litres,ess_pu,ess_bon,ess_espece,gas_litres,gas_pu,gas_bon,gas_espece,gaz_vendu_3,gaz_vendu_6,gaz_vendu_12,gaz_vendu_38').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to),
-        supabase.from('v_pole_recon_jour').select('*').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to).order('report_date', { ascending: false }).limit(5000 * Math.max(1, stationIdsActifs.length)),
         supabase.from('expenses').select('categorie,montant,non_cash').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to),
         supabase.from('superette_sales').select('nom,montant,quantite').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to),
         supabase.from('v_sorties_deduites').select('produit,sortie_deduite').in('station_id', stationIdsActifs).eq('categorie', 'lubrifiant').gte('report_date', from).lte('report_date', to),
       ])
-      setPolePeriod({ dr: dr.data || [], recon: recon.data || [], exp: exp.data || [], sup: sup.data || [], lub: lub.data || [] })
+      setPolePeriod({ dr: dr.data || [], exp: exp.data || [], sup: sup.data || [], lub: lub.data || [] })
     })()
   }, [stationIdsKey, year, month])
 
@@ -296,26 +295,6 @@ export default function Accueil() {
   const pctBon = caTotal ? Math.round(100 * totBon / caTotal) : null
   const pctEsp = caTotal ? Math.round(100 * totCash / caTotal) : null
   const totMarge = sum('commission_carburant'), totLivr = sum('total_livraisons')
-
-  const manquePole = (() => {
-    const manqueByPole = { carburant: 0, gaz_lub: 0, superette: 0 }
-    for (const g of polePeriod.recon) {
-      if (!(g.pole_groupe in manqueByPole)) continue
-      if (N(g.nb_cloture) > 0 && g.recette_cloture != null) manqueByPole[g.pole_groupe] += N(g.recette_cloture) - N(g.verse)
-      else if (!g.couvert) manqueByPole[g.pole_groupe] += N(g.espece)
-    }
-    let depSuperette = 0, depGeneralP = 0
-    for (const e of polePeriod.exp) {
-      if (e.non_cash) continue
-      if (e.categorie === 'SUPERETTE') depSuperette += N(e.montant)
-      else if (e.categorie !== 'CARBURANT') depGeneralP += N(e.montant)
-    }
-    return [
-      { name: 'Carburant', value: manqueByPole.carburant - depGeneralP },
-      { name: 'Gaz + Lubrifiant', value: manqueByPole.gaz_lub },
-      { name: 'Supérette', value: manqueByPole.superette - depSuperette },
-    ]
-  })()
 
   const REVENU_CAT = 'AUTRES_PRODUITS'
   const totChargesAuto = polePeriod.exp.filter(e => e.categorie === 'SBEE' || e.categorie === 'CARBURANT').reduce((s, e) => s + N(e.montant), 0)
@@ -529,13 +508,8 @@ export default function Accueil() {
         <SectionLabel>Stock & autonomie</SectionLabel>
         <Panel title="Stock en temps réel & autonomie" status="accent" meta={`maj ${refreshedAt}`} actions={<Button size="sm" onClick={loadStock}>Rafraîchir</Button>}>
           {!stock ? <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>Pas encore de stock saisi.</p> : (<>
-            <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>Dernière saisie : {frDate(stock.derniere_date)}</p>
+            <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>Dernière saisie : {frDate(stock.derniere_date)} — essence, gasoil et bons en cours : voir la vue Aujourd'hui.</p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-4)' }}>
-              <Kpi label="Essence en cuve" value={stock.ess_stock != null ? Math.round(stock.ess_stock) : '—'} unit={stock.ess_stock != null ? 'L' : ''} sub={forecast?.jours_essence != null ? `≈ ${forecast.jours_essence} j` : ''} status={YEAR_TONE(forecast?.jours_essence)} />
-              <Kpi label="Gasoil en cuve" value={stock.gas_stock != null ? Math.round(stock.gas_stock) : '—'} unit={stock.gas_stock != null ? 'L' : ''} sub={forecast?.jours_gasoil != null ? `≈ ${forecast.jours_gasoil} j` : ''} status={YEAR_TONE(forecast?.jours_gasoil)} />
-              <Kpi label="Bons en cours" value={stock.bons_restant != null ? fcfa(stock.bons_restant) : '—'}
-                sub={N(stock.bons_utilises_depuis) > 0 ? `dont ${fcfa(stock.bons_utilises_depuis)} engagés en commandes` : ''}
-                status={stock.bons_restant != null && stock.bons_restant < 0 ? 'alarm' : undefined} />
               <Kpi label="Bouteilles gaz — pleines" value={gazEtats.reduce((s, g) => s + N(g.pleines_stock), 0)} unit="b." />
               <Kpi label="Bouteilles gaz — vides" value={gazEtats.reduce((s, g) => s + N(g.vides_stock), 0)} unit="b." />
               <Kpi label="Bouteilles gaz — consignées" value={gazEtats.reduce((s, g) => s + N(g.consignees_circulation), 0)} unit="b." sub="en circulation chez des clients" />
@@ -610,22 +584,6 @@ export default function Accueil() {
             </Panel>
           </div>
         </div>
-
-        <Panel title="Manque à verser par pôle" meta="sur la période sélectionnée ci-dessus">
-          <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
-            Même calcul que « Manque à verser par pôle » de la vue Aujourd'hui, mais sur la période choisie plus haut (peut couvrir plusieurs mois ou une année entière) plutôt que sur un seul mois — utile pour voir la tendance.
-          </p>
-          <div style={{ width: '100%', height: 220 }}>
-            <ResponsiveContainer>
-              <BarChart data={manquePole} layout="vertical" margin={{ left: 24 }}>
-                <XAxis type="number" fontSize={12} stroke="var(--ardoise)" tickFormatter={v => (v / 1e3).toFixed(0) + 'k'} />
-                <YAxis type="category" dataKey="name" fontSize={12} stroke="var(--ardoise)" width={110} />
-                <Tooltip formatter={v => fcfa(v)} contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }} />
-                <Bar dataKey="value">{manquePole.map((r, i) => <Cell key={i} fill={r.value > 0 ? 'var(--rouge)' : 'var(--vert-pump)'} />)}</Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </Panel>
 
         <SectionLabel>Détail par produit</SectionLabel>
         <Panel title={`${detail.label} — détail`} meta={detail.meta}
