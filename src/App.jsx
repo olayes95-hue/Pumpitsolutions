@@ -110,8 +110,7 @@ function useSpaces() {
     ] },
     { key: 'reglages', label: 'Réglages', icon: 'settings', items: [
       has('rh_leger') && { to: '/demandes', icon: 'inbox', label: 'Demandes' },
-      (can('manage_stations_config') || can('manage_team')) && { to: '/stations', icon: 'building-2', label: 'Stations et équipe' },
-      (org || can('view_finance')) && { to: '/entreprise', icon: 'landmark', label: 'Entreprise' },
+      (can('manage_stations_config') || can('manage_team') || org || can('view_finance')) && { to: '/stations', icon: 'building-2', label: 'Stations et équipe' },
       can('view_audit_log') && has('audit') && { to: '/audit', icon: 'search', label: "Journal d'audit" },
       { to: '/aide', icon: 'circle-question-mark', label: 'Aide' },
       { to: '/assistance', icon: 'life-buoy', label: 'Assistance' },
@@ -330,9 +329,9 @@ function AppRoutes() {
           <Route path="/rapprochement" element={guard((can('view_bank_recon') && has('finance')) || (can('view_ocr_check') && has('bordereaux')), <BankRecon />)} />
           <Route path="/clients" element={guard(can('manage_finance') && has('clients_credit'), <Clients />)} />
           <Route path="/verif-photos" element={<Navigate to="/rapprochement" />} />
-          <Route path="/stations" element={guard(can('manage_stations_config') || can('manage_team'), <Stations />)} />
+          <Route path="/stations" element={guard(can('manage_stations_config') || can('manage_team') || org || can('view_finance'), <Stations />)} />
           <Route path="/demandes" element={guard(has('rh_leger'), <Demandes />)} />
-          <Route path="/entreprise" element={guard(org || can('view_finance'), <Entreprise />)} />
+          <Route path="/entreprise" element={<Navigate to="/stations" />} />
           <Route path="/audit" element={guard(can('view_audit_log') && has('audit'), <AuditLog />)} />
           <Route path="/aide" element={<Aide />} />
           <Route path="/assistance" element={<Assistance />} />

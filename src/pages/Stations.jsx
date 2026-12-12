@@ -14,6 +14,7 @@ import { DataTable } from '../ds/pumpit/components/data/DataTable.jsx'
 import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
 import { Drawer, DrawerRow } from '../ds/pumpit/components/feedback/Drawer.jsx'
 import { etatVisiteMedicale, etatContrat } from '../lib/formules.js'
+import Entreprise from './Entreprise.jsx'
 import { today, frDate, fcfa } from '../lib/format'
 
 // Rôles historiques : une seule station (profiles.station_id), non modifiables/supprimables
@@ -61,6 +62,9 @@ export default function Stations() {
     // Rôles et permissions sont communs à tous les clients : seul l'administrateur de la plateforme les modifie.
     isPlatformAdmin && { value: 'roles', label: 'Rôles' },
     isAdmin && { value: 'parametres', label: 'Paramètres' },
+    // Anciennement une page séparée (/entreprise) — fusionnée ici (demande de l'utilisateur,
+    // audit des répétitions entre pages) : même accès que l'ancienne route (org || view_finance).
+    (isAdmin || isPlatformAdmin || can('view_finance')) && { value: 'entreprise', label: 'Entreprise' },
   ].filter(Boolean)
   const [tab, setTab] = useState(() => TABS[0]?.value || 'stations')
 
@@ -807,6 +811,8 @@ export default function Stations() {
           </form>
         </Panel>
       )}
+
+      {tab === 'entreprise' && <Entreprise />}
     </div>
   )
 }
