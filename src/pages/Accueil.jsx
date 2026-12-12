@@ -628,34 +628,20 @@ export default function Accueil() {
 
       {vue === 'performance' && peutPerformance && <>
         {resultatHisto && (
-          <Panel title="RÉSULTAT" meta="12 derniers mois — le signal qui dit si la station gagne ou perd de l'argent" status={resultatHisto.length && N(resultatHisto[resultatHisto.length - 1].resultat) < 0 ? 'alarm' : 'ok'}>
-            <div style={{ width: '100%', height: 220 }}>
-              <ResponsiveContainer>
-                <LineChart data={resultatHisto} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  <XAxis dataKey="mois" fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} />
-                  <YAxis fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} width={64} tickFormatter={v => fcfa(v)} />
-                  <Tooltip formatter={v => fcfa(v)} contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }} />
-                  <ReferenceLine y={0} stroke="var(--border-default)" />
-                  <Line type="monotone" dataKey="resultat" name="Résultat" stroke="var(--vert-pump)" strokeWidth={2.5}
-                    dot={({ cx, cy, payload, key }) => <circle key={key} cx={cx} cy={cy} r={4} fill={payload.resultat < 0 ? 'var(--rouge)' : 'var(--vert-pump)'} />}
-                    activeDot={{ r: 6 }} />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          </Panel>
-        )}
-
-        {resultatHisto && (
-          <Panel title="Produits & charges" meta="12 derniers mois — d'où vient le résultat ci-dessus">
-            <div style={{ width: '100%', height: 220 }}>
+          <Panel title="RÉSULTAT" meta="12 derniers mois — produits, charges et ce qu'il en reste" status={resultatHisto.length && N(resultatHisto[resultatHisto.length - 1].resultat) < 0 ? 'alarm' : 'ok'}>
+            <div style={{ width: '100%', height: 260 }}>
               <ResponsiveContainer>
                 <LineChart data={resultatHisto} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                   <XAxis dataKey="mois" fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} />
                   <YAxis fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} width={64} tickFormatter={v => fcfa(v)} />
                   <Tooltip formatter={v => fcfa(v)} contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }} />
                   <Legend wrapperStyle={{ font: '13px var(--font-ui)' }} />
-                  <Line type="monotone" dataKey="produits" name="Produits" stroke="var(--vert-pump)" strokeWidth={2.5} dot={{ r: 4, fill: 'var(--vert-pump)' }} activeDot={{ r: 6 }} />
-                  <Line type="monotone" dataKey="charges" name="Charges" stroke="var(--rouge)" strokeWidth={2.5} dot={{ r: 4, fill: 'var(--rouge)' }} activeDot={{ r: 6 }} />
+                  <ReferenceLine y={0} stroke="var(--border-default)" />
+                  <Line type="monotone" dataKey="produits" name="Produits" stroke="var(--vert-pump)" strokeWidth={1.5} strokeDasharray="4 3" dot={{ r: 3, fill: 'var(--vert-pump)' }} />
+                  <Line type="monotone" dataKey="charges" name="Charges" stroke="var(--rouge)" strokeWidth={1.5} strokeDasharray="4 3" dot={{ r: 3, fill: 'var(--rouge)' }} />
+                  <Line type="monotone" dataKey="resultat" name="Résultat" stroke="var(--nuit)" strokeWidth={3}
+                    dot={({ cx, cy, payload, key }) => <circle key={key} cx={cx} cy={cy} r={5} fill={payload.resultat < 0 ? 'var(--rouge)' : 'var(--vert-pump)'} />}
+                    activeDot={{ r: 7 }} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
