@@ -7,7 +7,7 @@ import { filtrerAlertes } from '../lib/formules'
 import { useStation } from '../lib/station.jsx'
 import { fcfa, frDate, today, lastDayOfMonth } from '../lib/format'
 import { ALERT_TONES } from '../lib/tones'
-import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from 'recharts'
+import { BarChart, Bar, LineChart, Line, ReferenceLine, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
 import { Button } from '../ds/pumpit/components/core/Button.jsx'
 import { IconButton } from '../ds/pumpit/components/core/IconButton.jsx'
@@ -116,9 +116,25 @@ export default function Accueil() {
   const td = today()
   const [year, setYear] = useState(td.slice(0, 4))
   const [month, setMonth] = useState(td.slice(5, 7))
+  // Fenêtre fixe des 12 derniers mois (indépendante du sélecteur de période ci-dessus) pour les
+  // graphiques d'évolution et la réconciliation — un graphique de tendance avec un seul point
+  // (le mois sélectionné par défaut) n'a pas de sens, signalé par l'utilisateur. Le sélecteur de
+  // période garde son rôle pour le résumé/les camemberts d'un mois ou d'une année précis.
+  const fenetre12Mois = useMemo(() => {
+    const out = []
+    const [ay, am] = [Number(td.slice(0, 4)), Number(td.slice(5, 7))]
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(ay, am - 1 - i, 1)
+      out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+    }
+    return out
+  }, [td])
+  const fenetre12From = `${fenetre12Mois[0]}-01`
+  const fenetre12To = lastDayOfMonth(fenetre12Mois[11])
   const [openRecon, setOpenRecon] = useState(false)
   const [polePeriod, setPolePeriod] = useState({ dr: [], exp: [], sup: [], lub: [] })
   const [manqueParMois, setManqueParMois] = useState({})   // {mois: manque} — pour "Réconciliation versements", voir l'effet dédié plus bas
+  const [resultatHisto, setResultatHisto] = useState(null)   // null = pas (encore) chargé/accessible ; [] = chargé mais vide
   const [charges, setCharges] = useState([])
   const [gazPrices, setGazPrices] = useState({})
   const [lubPrices, setLubPrices] = useState({})
@@ -238,7 +254,7 @@ export default function Accueil() {
   }, [stationIdsKey])
   useEffect(() => {
     if (!uniteMode || !stationIdsActifs.length || poleEvolution === 'carburant') { setPoleUniteSeries([]); return }
-    const { from, to } = periodBounds(year, month)
+    const from = fenetre12From, to = fenetre12To
     ;(async () => {
       const byMonth = {}
       if (poleEvolution === 'gaz') {
@@ -253,7 +269,7 @@ export default function Accueil() {
       }
       setPoleUniteSeries(Object.entries(byMonth).sort(([a], [b]) => a.localeCompare(b)).map(([mois, value]) => ({ mois, value })))
     })()
-  }, [uniteMode, poleEvolution, stationIdsKey, year, month])
+  }, [uniteMode, poleEvolution, stationIdsKey, fenetre12From, fenetre12To])
   useEffect(() => {
     supabase.from('products').select('nom,prix_vente').eq('categorie', 'gaz').then(({ data }) => { const m = {}; for (const p of (data || [])) m[p.nom] = N(p.prix_vente); setGazPrices(m) })
     supabase.from('products').select('nom,prix_vente').eq('categorie', 'lubrifiant').then(({ data }) => { const m = {}; for (const p of (data || [])) m[p.nom] = N(p.prix_vente); setLubPrices(m) })
@@ -280,7 +296,7 @@ export default function Accueil() {
   // mois du jour considéré plutôt que figé sur un seul mois sélectionné.
   useEffect(() => {
     if (!stationIdsActifs.length) return
-    const { from, to } = periodBounds(year, month)
+    const from = fenetre12From, to = fenetre12To
     ;(async () => {
       const [recon, exp] = await Promise.all([
         supabase.from('v_pole_recon_jour').select('*').in('station_id', stationIdsActifs).gte('report_date', from).lte('report_date', to),
@@ -311,9 +327,32 @@ export default function Accueil() {
       for (const [m, p] of Object.entries(manqueByMoisPole)) totaux[m] = p.carburant + p.gaz_lub + p.superette
       setManqueParMois(totaux)
     })()
-  }, [stationIdsKey, year, month])
+  }, [stationIdsKey, fenetre12From, fenetre12To])
+
+  // RÉSULTAT (bénéfice/perte réel, commissions + loyer + pertes — même calcul que Finance.jsx,
+  // migration_v223) : le signal qui doit vraiment sauter aux yeux pour juger la santé de la
+  // station, demandé par l'utilisateur en tête de Performance — le CA/les charges déclarées
+  // ci-dessus ne sont qu'une approximation. resultat_mensuel() est par station (pas de version
+  // consolidée) et exige view_finance (pas seulement view_dashboard) — appelée par station
+  // active et sommée mois par mois ; si aucun appel ne passe (droit absent), la section reste
+  // masquée plutôt que de faire échouer toute la page.
+  useEffect(() => {
+    if (!stationIdsActifs.length) { setResultatHisto(null); return }
+    Promise.all(stationIdsActifs.map(id => supabase.rpc('resultat_mensuel', { p_station_id: id, p_mois_historique: 12 })))
+      .then(results => {
+        const ok = results.filter(r => !r.error && r.data)
+        if (!ok.length) { setResultatHisto(null); return }
+        const parMois = {}
+        for (const r of ok) for (const row of r.data) {
+          const p = parMois[row.mois] || (parMois[row.mois] = { mois: row.mois, resultat: 0 })
+          p.resultat += N(row.resultat)
+        }
+        setResultatHisto(fenetre12Mois.map(m => parMois[m] || { mois: m, resultat: 0 }))
+      })
+  }, [stationIdsKey, fenetre12From])
 
   const years = useMemo(() => [...new Set([...months.map(m => m.mois.slice(0, 4)), td.slice(0, 4)])].sort(), [months])
+  const fm12 = fenetre12Mois.map(mois => months.find(m => m.mois === mois) || { mois })
   const gazEtatsAgg = useMemo(() => {
     if (!vueConsolidee) return gazEtats
     const byTaille = {}
@@ -343,12 +382,12 @@ export default function Accueil() {
   const totChargesManuel = charges.filter(c => c.categorie !== REVENU_CAT && chargeInPeriod(c.mois)).reduce((s, c) => s + N(c.montant), 0)
   const totChargesDeclarees = totChargesAuto + totChargesManuel
 
-  const chart = fm.map(m => ({ mois: m.mois.slice(2), 'Ventes bon': Math.round(N(m.ventes_bon)), 'Espèces': Math.round(N(m.recettes_especes)), 'Versé': Math.round(N(m.total_verse)) }))
+  const chart = fm12.map(m => ({ mois: m.mois.slice(2), 'Ventes bon': Math.round(N(m.ventes_bon)), 'Espèces': Math.round(N(m.recettes_especes)), 'Versé': Math.round(N(m.total_verse)) }))
   const caParPole = [
     { name: 'Carburant', value: sum('ca_carburant') }, { name: 'Gaz', value: sum('ventes_gaz') },
     { name: 'Lubrifiant', value: sum('ventes_lubrifiant') }, { name: 'Supérette', value: sum('ventes_superette') },
   ].filter(r => r.value > 0)
-  const chartPoles = fm.map(m => ({
+  const chartPoles = fm12.map(m => ({
     mois: m.mois.slice(2), Carburant: Math.round(N(m.ca_carburant)), Gaz: Math.round(N(m.ventes_gaz)),
     Lubrifiant: Math.round(N(m.ventes_lubrifiant)), Supérette: Math.round(N(m.ventes_superette)),
   }))
@@ -399,7 +438,7 @@ export default function Accueil() {
 
   const POLE_EVOLUTION_OPTIONS = [{ value: 'carburant', label: 'Carburant' }, { value: 'gaz', label: 'Gaz' }, { value: 'superette', label: 'Supérette' }, { value: 'lubrifiant', label: 'Lubrifiant' }]
   const POLE_EVOLUTION_UNIT = { carburant: 'L', gaz: 'bout.', superette: 'unités', lubrifiant: 'unités' }
-  const chartPoleUnite = (poleEvolution === 'carburant' ? fm.map(m => ({ mois: m.mois.slice(2), value: Math.round(N(m.litres_carburant)) })) : poleUniteSeries.map(r => ({ mois: r.mois.slice(2), value: Math.round(r.value) })))
+  const chartPoleUnite = (poleEvolution === 'carburant' ? fm12.map(m => ({ mois: m.mois.slice(2), value: Math.round(N(m.litres_carburant)) })) : poleUniteSeries.map(r => ({ mois: r.mois.slice(2), value: Math.round(r.value) })))
 
   const reconColumns = [
     { key: 'mois', header: 'Mois' },
@@ -588,6 +627,24 @@ export default function Accueil() {
       </>}
 
       {vue === 'performance' && peutPerformance && <>
+        {resultatHisto && (
+          <Panel title="RÉSULTAT" meta="12 derniers mois — le signal qui dit si la station gagne ou perd de l'argent" status={resultatHisto.length && N(resultatHisto[resultatHisto.length - 1].resultat) < 0 ? 'alarm' : 'ok'}>
+            <div style={{ width: '100%', height: 220 }}>
+              <ResponsiveContainer>
+                <LineChart data={resultatHisto} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <XAxis dataKey="mois" fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} />
+                  <YAxis fontSize={12} stroke="var(--ardoise)" tickLine={false} axisLine={false} width={64} tickFormatter={v => fcfa(v)} />
+                  <Tooltip formatter={v => fcfa(v)} contentStyle={{ background: 'var(--surface-panel)', border: 0, borderRadius: 'var(--radius-1)', boxShadow: 'var(--shadow-pop)', font: '13px var(--font-ui)' }} />
+                  <ReferenceLine y={0} stroke="var(--border-default)" />
+                  <Line type="monotone" dataKey="resultat" name="Résultat" stroke="var(--vert-pump)" strokeWidth={2.5}
+                    dot={({ cx, cy, payload, key }) => <circle key={key} cx={cx} cy={cy} r={4} fill={payload.resultat < 0 ? 'var(--rouge)' : 'var(--vert-pump)'} />}
+                    activeDot={{ r: 6 }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </Panel>
+        )}
+
         <Panel bodyStyle={{ display: 'none' }} actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-3)', paddingBottom: 'var(--gutter-panel)' }}>
             <PeriodPicker multiple={false} years={year === 'all' ? [] : [year]} months={month === 'all' ? [] : [month]}
@@ -631,7 +688,7 @@ export default function Accueil() {
           {detail.note && <p style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', margin: 'var(--sp-3) 0 0' }}>{detail.note}</p>}
         </Panel>
 
-        <SectionLabel>Évolution mensuelle</SectionLabel>
+        <SectionLabel>Évolution mensuelle (12 derniers mois)</SectionLabel>
         <div style={{ display: 'flex', gap: 'var(--sp-6)', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 420px' }}>
             <Panel title="Ventes bon / espèces / versé" style={{ height: '100%' }}>
@@ -673,10 +730,11 @@ export default function Accueil() {
           </div>
         </div>
 
-        <Panel title="Réconciliation versements (par mois)" meta={`${fm.length} mois`} flush
+        <Panel title="Réconciliation versements (par mois)" meta="12 derniers mois" flush
           bodyStyle={openRecon ? undefined : { display: 'none' }}
           actions={<IconButton icon="chevron-down" size="sm" title={openRecon ? 'Masquer' : 'Afficher'} onClick={() => setOpenRecon(v => !v)} style={{ transform: openRecon ? 'rotate(180deg)' : 'none' }} />}>
-          {fm.length ? <DataTable columns={reconColumns} rows={fm.map(m => ({ ...m, id: m.mois }))} /> : <PanelEmpty icon="chart-column" label="Aucune donnée sur la période" />}
+          {(() => { const rows = fm12.filter(m => m.recettes_especes != null)
+            return rows.length ? <DataTable columns={reconColumns} rows={rows.map(m => ({ ...m, id: m.mois }))} /> : <PanelEmpty icon="chart-column" label="Aucune donnée sur les 12 derniers mois" /> })()}
         </Panel>
       </>}
     </div>
