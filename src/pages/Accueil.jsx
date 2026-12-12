@@ -415,15 +415,125 @@ export default function Accueil() {
         </div>
       )}
 
+      {/* ===== "Aujourd'hui", reprise à l'identique de l'ancien Journal de bord — l'utilisateur
+          voulait la fusion avec bascule, pas un remaniement de cette vue. ===== */}
       {vue === 'aujourdhui' && peutAujourdhui && <>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--sp-4)' }}>
+          <Kpi label="Manque à verser (mois)" value={fcfa(manqueTotal)} status={manqueTotal > 0 ? 'alarm' : 'ok'} />
+          <Kpi label="Pertes carburant (mois)" value={pertes?.perte_na_montant ? fcfa(pertes.perte_na_montant) : fcfa(0)} status={N(pertes?.perte_na_montant) > 0 ? 'alarm' : 'ok'} sub={pertes?.perte_na_litres ? `${Math.round(N(pertes.perte_na_litres)).toLocaleString('fr-FR')} L hors seuil` : ''} />
+          <Kpi label="Pompes actives" value={`${nbActives}/${pumps.length * 2}`} status={nbInactives > 0 ? 'alarm' : 'ok'} sub={nbInactives > 0 ? `${nbInactives} hors service` : ''} />
+          <Kpi label="Bons en cours" value={stock?.bons_restant != null ? fcfa(stock.bons_restant) : '—'}
+            sub={N(stock?.bons_utilises_depuis) > 0 ? `dont ${fcfa(stock.bons_utilises_depuis)} engagés en commandes` : ''}
+            status={stock?.bons_restant != null && stock.bons_restant < 0 ? 'alarm' : undefined} />
+        </div>
+
+        <div style={{ display: 'flex', gap: 'var(--sp-6)', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 280px' }}>
+            <Panel title="État des cuves" style={{ height: '100%' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-5)' }}>
+                <GaugeBar value={N(forecast?.ess_stock)} max={N(current?.capacite_essence) || 20000} label="Essence" valueLabel={`${Math.round(N(forecast?.ess_stock)).toLocaleString('fr-FR')} / ${(N(current?.capacite_essence) || 20000).toLocaleString('fr-FR')} L`} />
+                <GaugeBar value={N(forecast?.gas_stock)} max={N(current?.capacite_gasoil) || 20000} label="Gasoil" valueLabel={`${Math.round(N(forecast?.gas_stock)).toLocaleString('fr-FR')} / ${(N(current?.capacite_gasoil) || 20000).toLocaleString('fr-FR')} L`} />
+              </div>
+            </Panel>
+          </div>
+          <div style={{ flex: '2 1 480px' }}>
+            <Panel title="Pompes" meta={`sur les ${pompeInactiveApres} derniers relevés`} style={{ height: '100%' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 'var(--sp-4)' }}>
+                {pumps.map(m => (
+                  <div key={m.n} style={{ padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)', border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}><Icon name="fuel" size={13} color="var(--text-muted)" /><span style={{ font: 'var(--fw-semibold) 13px/1.25 var(--font-ui)', color: 'var(--text-muted)' }}>Machine {m.n}</span></div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ font: '400 14px/1.25 var(--font-ui)', color: 'var(--text-body)' }}>Essence (E{m.n})</span><Badge tone={m.eStatus === 'active' ? 'ok' : m.eStatus === 'inactive' ? 'alarm' : 'idle'}>{m.eStatus === 'active' ? 'Active' : m.eStatus === 'inactive' ? 'Hors service' : '—'}</Badge></div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ font: '400 14px/1.25 var(--font-ui)', color: 'var(--text-body)' }}>Gasoil (G{m.n})</span><Badge tone={m.gStatus === 'active' ? 'ok' : m.gStatus === 'inactive' ? 'alarm' : 'idle'}>{m.gStatus === 'active' ? 'Active' : m.gStatus === 'inactive' ? 'Hors service' : '—'}</Badge></div>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          </div>
+        </div>
+
+        <Panel title="Manque à verser par pôle"
+          actions={<Input type="month" size="sm" value={moisManque} max={today().slice(0, 7)} onChange={e => e.target.value && setMoisManque(e.target.value)} style={{ width: 160 }} />}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+            <PoleLine label="Carburant" value={manque.carburant} />
+            {depGeneral > 0 && <p style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', margin: '0 0 0 var(--sp-4)' }}>dont {fcfa(depGeneral)} de dépenses payées depuis cette caisse déjà déduites</p>}
+            <PoleLine label="Gaz + Lubrifiant" value={manque.gaz_lub} />
+            <PoleLine label="Supérette" value={manque.superette} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--sp-3) var(--sp-4)', borderTop: '1px solid var(--border-default)', marginTop: 'var(--sp-2)' }}>
+              <span style={{ font: 'var(--fw-semibold) 15px/1.3 var(--font-ui)', color: 'var(--text-primary)' }}>= Cash non tracé (mois)</span>
+              <span style={{ font: '600 15px/1.25 var(--font-data)', color: manqueTotal > 0 ? 'var(--state-alarm)' : 'var(--state-ok)' }}>{fcfa(manqueTotal)}</span>
+            </div>
+          </div>
+        </Panel>
+
+        <div style={{ display: 'flex', gap: 'var(--sp-6)', flexWrap: 'wrap' }}>
+          <div style={{ flex: '1 1 380px' }}>
+            <Panel title="Aujourd'hui — à faire" meta={frDate(today())} style={{ height: '100%' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+                {CHECKLIST.map(c => {
+                  const done = moments.has(c.key)
+                  return (
+                    <div key={c.key} style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--sp-4)', padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)', borderLeft: 'var(--bw-accent) solid var(--state-' + (done ? 'ok' : 'warn') + ')' }}>
+                      <Icon name={done ? 'check' : 'triangle-alert'} size={16} color={done ? 'var(--state-ok)' : 'var(--state-warn)'} style={{ marginTop: 2 }} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ font: 'var(--fw-semibold) 15px/1.2 var(--font-ui)', color: 'var(--text-primary)' }}>{c.label}</div>
+                        {!done && <div style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 'var(--sp-2)' }}>{c.hint}</div>}
+                      </div>
+                      {done ? <Badge tone="ok">Envoyé</Badge> : <Button size="sm" tone="dark" onClick={() => nav(`/saisie?moment=${c.key}`)}>Faire</Button>}
+                    </div>
+                  )
+                })}
+                {pendingCount > 0 && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-4)', padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)', borderLeft: 'var(--bw-accent) solid var(--state-info)' }}>
+                    <Icon name="truck" size={16} color="var(--state-info)" />
+                    <div style={{ flex: 1, font: '400 15px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{pendingCount} commande{pendingCount > 1 ? 's' : ''} en attente de réception</div>
+                    <Button size="sm" tone="dark" onClick={() => nav('/saisie')}>Réceptionner</Button>
+                  </div>
+                )}
+              </div>
+            </Panel>
+          </div>
+
+          <div style={{ flex: '1 1 380px' }}>
+            <Panel title="Alertes récentes" meta={`${alerts.length}`} flush style={{ height: '100%' }}>
+              {(joursManquants.length || topAlerts.length)
+                ? <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', padding: 'var(--gutter-panel)' }}>
+                    {joursManquants.length > 0 && (
+                      <AlertBanner tone="alarm" title={joursManquants.length > 1 ? `${joursManquants.length} jours sans aucune saisie` : 'Jour sans aucune saisie'}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
+                          {joursManquants.map(d => (
+                            <div key={d} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-3)' }}>
+                              <span>{frDate(d)} — rien envoyé</span><Button size="sm" onClick={() => nav(`/saisie?date=${d}`)}>Rattraper</Button>
+                            </div>
+                          ))}
+                        </div>
+                      </AlertBanner>
+                    )}
+                    {topAlerts.map((a, i) => {
+                      const meta = ALERT_TONES[a.type] || { label: a.type, tone: 'info' }
+                      const titre = vueConsolidee ? `${meta.label} — ${nomStation(a.station_id)}` : meta.label
+                      return (
+                        <AlertBanner key={i} tone={meta.tone} title={titre} timestamp={frDate(a.report_date)}
+                          action={a.report_date && <Button size="sm" onClick={() => { if (vueConsolidee) setStationId(a.station_id); nav(`/saisie?date=${a.report_date}`) }}>Traiter</Button>}>
+                          {a.detail}
+                        </AlertBanner>
+                      )
+                    })}
+                    {otherAlerts.length > topAlerts.length && <p style={{ font: '400 14px/1.25 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>+ {otherAlerts.length - topAlerts.length} autre(s) alerte(s) — voir Alertes.</p>}
+                  </div>
+                : <PanelEmpty icon="check" label="Aucune alerte" />}
+            </Panel>
+          </div>
+        </div>
+      </>}
+
+      {vue === 'performance' && peutPerformance && <>
+        <SectionLabel>Stock & autonomie</SectionLabel>
         <Panel title="Stock en temps réel & autonomie" status="accent" meta={`maj ${refreshedAt}`} actions={<Button size="sm" onClick={loadStock}>Rafraîchir</Button>}>
           {!stock ? <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>Pas encore de stock saisi.</p> : (<>
             <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>Dernière saisie : {frDate(stock.derniere_date)}</p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-5)', marginBottom: 'var(--sp-4)' }}>
-              <GaugeBar value={N(forecast?.ess_stock ?? stock.ess_stock)} max={N(current?.capacite_essence) || 20000} label="Essence" valueLabel={`${Math.round(N(forecast?.ess_stock ?? stock.ess_stock)).toLocaleString('fr-FR')} L${forecast?.jours_essence != null ? ` · ≈ ${forecast.jours_essence} j` : ''}`} tone={YEAR_TONE(forecast?.jours_essence)} />
-              <GaugeBar value={N(forecast?.gas_stock ?? stock.gas_stock)} max={N(current?.capacite_gasoil) || 20000} label="Gasoil" valueLabel={`${Math.round(N(forecast?.gas_stock ?? stock.gas_stock)).toLocaleString('fr-FR')} L${forecast?.jours_gasoil != null ? ` · ≈ ${forecast.jours_gasoil} j` : ''}`} tone={YEAR_TONE(forecast?.jours_gasoil)} />
-            </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-4)' }}>
+              <Kpi label="Essence en cuve" value={stock.ess_stock != null ? Math.round(stock.ess_stock) : '—'} unit={stock.ess_stock != null ? 'L' : ''} sub={forecast?.jours_essence != null ? `≈ ${forecast.jours_essence} j` : ''} status={YEAR_TONE(forecast?.jours_essence)} />
+              <Kpi label="Gasoil en cuve" value={stock.gas_stock != null ? Math.round(stock.gas_stock) : '—'} unit={stock.gas_stock != null ? 'L' : ''} sub={forecast?.jours_gasoil != null ? `≈ ${forecast.jours_gasoil} j` : ''} status={YEAR_TONE(forecast?.jours_gasoil)} />
               <Kpi label="Bons en cours" value={stock.bons_restant != null ? fcfa(stock.bons_restant) : '—'}
                 sub={N(stock.bons_utilises_depuis) > 0 ? `dont ${fcfa(stock.bons_utilises_depuis)} engagés en commandes` : ''}
                 status={stock.bons_restant != null && stock.bons_restant < 0 ? 'alarm' : undefined} />
@@ -470,97 +580,6 @@ export default function Accueil() {
           </>)}
         </Panel>
 
-        <div style={{ display: 'flex', gap: 'var(--sp-6)', flexWrap: 'wrap' }}>
-          <div style={{ flex: '1 1 320px' }}>
-            <Panel title="Pompes" meta={`sur les ${pompeInactiveApres} derniers relevés`} status={nbInactives > 0 ? 'alarm' : undefined} style={{ height: '100%' }}>
-              <Kpi label="Pompes actives" value={`${nbActives}/${pumps.length * 2}`} status={nbInactives > 0 ? 'alarm' : 'ok'} sub={nbInactives > 0 ? `${nbInactives} hors service` : undefined} style={{ marginBottom: 'var(--sp-4)', padding: 0, background: 'none' }} />
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 'var(--sp-4)' }}>
-                {pumps.map(m => (
-                  <div key={m.n} style={{ padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)', border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}><Icon name="fuel" size={13} color="var(--text-muted)" /><span style={{ font: 'var(--fw-semibold) 13px/1.25 var(--font-ui)', color: 'var(--text-muted)' }}>Machine {m.n}</span></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ font: '400 14px/1.25 var(--font-ui)', color: 'var(--text-body)' }}>Essence (E{m.n})</span><Badge tone={m.eStatus === 'active' ? 'ok' : m.eStatus === 'inactive' ? 'alarm' : 'idle'}>{m.eStatus === 'active' ? 'Active' : m.eStatus === 'inactive' ? 'Hors service' : '—'}</Badge></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span style={{ font: '400 14px/1.25 var(--font-ui)', color: 'var(--text-body)' }}>Gasoil (G{m.n})</span><Badge tone={m.gStatus === 'active' ? 'ok' : m.gStatus === 'inactive' ? 'alarm' : 'idle'}>{m.gStatus === 'active' ? 'Active' : m.gStatus === 'inactive' ? 'Hors service' : '—'}</Badge></div>
-                  </div>
-                ))}
-              </div>
-            </Panel>
-          </div>
-          <div style={{ flex: '1 1 320px' }}>
-            <Panel title="Aujourd'hui — à faire" meta={frDate(today())} style={{ height: '100%' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
-                {CHECKLIST.map(c => {
-                  const done = moments.has(c.key)
-                  return (
-                    <div key={c.key} style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--sp-4)', padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)', borderLeft: 'var(--bw-accent) solid var(--state-' + (done ? 'ok' : 'warn') + ')' }}>
-                      <Icon name={done ? 'check' : 'triangle-alert'} size={16} color={done ? 'var(--state-ok)' : 'var(--state-warn)'} style={{ marginTop: 2 }} />
-                      <div style={{ flex: 1 }}>
-                        <div style={{ font: 'var(--fw-semibold) 15px/1.2 var(--font-ui)', color: 'var(--text-primary)' }}>{c.label}</div>
-                        {!done && <div style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 'var(--sp-2)' }}>{c.hint}</div>}
-                      </div>
-                      {done ? <Badge tone="ok">Envoyé</Badge> : <Button size="sm" tone="dark" onClick={() => nav(`/saisie?moment=${c.key}`)}>Faire</Button>}
-                    </div>
-                  )
-                })}
-                {pendingCount > 0 && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-4)', padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)', borderLeft: 'var(--bw-accent) solid var(--state-info)' }}>
-                    <Icon name="truck" size={16} color="var(--state-info)" />
-                    <div style={{ flex: 1, font: '400 15px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{pendingCount} commande{pendingCount > 1 ? 's' : ''} en attente de réception</div>
-                    <Button size="sm" tone="dark" onClick={() => nav('/saisie')}>Réceptionner</Button>
-                  </div>
-                )}
-              </div>
-            </Panel>
-          </div>
-        </div>
-
-        <Panel title="Manque à verser par pôle" meta="pertes carburant du mois incluses dans le résumé ci-dessous"
-          actions={<Input type="month" size="sm" value={moisManque} max={today().slice(0, 7)} onChange={e => e.target.value && setMoisManque(e.target.value)} style={{ width: 160 }} />}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-4)', marginBottom: 'var(--sp-4)' }}>
-            <Kpi label="Pertes carburant (mois)" value={pertes?.perte_na_montant ? fcfa(pertes.perte_na_montant) : fcfa(0)} status={N(pertes?.perte_na_montant) > 0 ? 'alarm' : 'ok'} sub={pertes?.perte_na_litres ? `${Math.round(N(pertes.perte_na_litres)).toLocaleString('fr-FR')} L hors seuil` : ''} />
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
-            <PoleLine label="Carburant" value={manque.carburant} />
-            {depGeneral > 0 && <p style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', margin: '0 0 0 var(--sp-4)' }}>dont {fcfa(depGeneral)} de dépenses payées depuis cette caisse déjà déduites</p>}
-            <PoleLine label="Gaz + Lubrifiant" value={manque.gaz_lub} />
-            <PoleLine label="Supérette" value={manque.superette} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--sp-3) var(--sp-4)', borderTop: '1px solid var(--border-default)', marginTop: 'var(--sp-2)' }}>
-              <span style={{ font: 'var(--fw-semibold) 15px/1.3 var(--font-ui)', color: 'var(--text-primary)' }}>= Cash non tracé (mois)</span>
-              <span style={{ font: '600 15px/1.25 var(--font-data)', color: manqueTotal > 0 ? 'var(--state-alarm)' : 'var(--state-ok)' }}>{fcfa(manqueTotal)}</span>
-            </div>
-          </div>
-        </Panel>
-
-        <Panel title="Alertes récentes" meta={`${alerts.length}`} flush>
-          {(joursManquants.length || topAlerts.length)
-            ? <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', padding: 'var(--gutter-panel)' }}>
-                {joursManquants.length > 0 && (
-                  <AlertBanner tone="alarm" title={joursManquants.length > 1 ? `${joursManquants.length} jours sans aucune saisie` : 'Jour sans aucune saisie'}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>
-                      {joursManquants.map(d => (
-                        <div key={d} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-3)' }}>
-                          <span>{frDate(d)} — rien envoyé</span><Button size="sm" onClick={() => nav(`/saisie?date=${d}`)}>Rattraper</Button>
-                        </div>
-                      ))}
-                    </div>
-                  </AlertBanner>
-                )}
-                {topAlerts.map((a, i) => {
-                  const meta = ALERT_TONES[a.type] || { label: a.type, tone: 'info' }
-                  const titre = vueConsolidee ? `${meta.label} — ${nomStation(a.station_id)}` : meta.label
-                  return (
-                    <AlertBanner key={i} tone={meta.tone} title={titre} timestamp={frDate(a.report_date)}
-                      action={a.report_date && <Button size="sm" onClick={() => { if (vueConsolidee) setStationId(a.station_id); nav(`/saisie?date=${a.report_date}`) }}>Traiter</Button>}>
-                      {a.detail}
-                    </AlertBanner>
-                  )
-                })}
-                {otherAlerts.length > topAlerts.length && <p style={{ font: '400 14px/1.25 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>+ {otherAlerts.length - topAlerts.length} autre(s) alerte(s) — voir Alertes.</p>}
-              </div>
-            : <PanelEmpty icon="check" label="Aucune alerte" />}
-        </Panel>
-      </>}
-
-      {vue === 'performance' && peutPerformance && <>
         <Panel bodyStyle={{ display: 'none' }} actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--sp-3)', paddingBottom: 'var(--gutter-panel)' }}>
             <PeriodPicker multiple={false} years={year === 'all' ? [] : [year]} months={month === 'all' ? [] : [month]}
