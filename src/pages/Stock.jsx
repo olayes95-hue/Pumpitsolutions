@@ -108,6 +108,41 @@ export default function Stock() {
   // Products.jsx > "Produits à valider") et le directeur est notifié (table `notifications`).
   const [inventaireNouveau, setInventaireNouveau] = useState(null)   // null | objet brouillon
   const [inventaireCreateBusy, setInventaireCreateBusy] = useState(false)
+  // Compléter les infos de base d'un produit EXISTANT mais incomplet, pendant l'inventaire —
+  // demande explicite de l'utilisateur ("si dans produit les info de base manquent elle doit
+  // pouvoir les renseigner depuis son interface"). RPC dédiée (completer_produit_manquant,
+  // migration_v226) : ne comble que les trous, jamais d'écraser une valeur déjà renseignée —
+  // utilisable par n'importe qui (vendeuse incluse), pas réservé à manage_products.
+  const [completerProduit, setCompleterProduit] = useState(null)   // null | le produit en cours de complétion
+  const [completerForm, setCompleterForm] = useState({})
+  const [completerBusy, setCompleterBusy] = useState(false)
+  // Détailler par produit une "Vente" supérette enregistrée sans produit (coût de revient estimé
+  // en % du total déclaré par le chef de poste, valeur globale sans détail article) — demande
+  // explicite de l'utilisateur, directement depuis "Mes dernières entrées/sorties" plutôt que
+  // via Submit.jsx. Insertion directe de mouvements de stock itemisés (RLS déjà permissive pour
+  // la vendeuse sur sa propre station, comme pour "Autre mouvement") — ne touche ni
+  // daily_reports.superette_espece (montant déjà déclaré) ni submissions (pas une nouvelle saisie).
+  const [detailVenteDate, setDetailVenteDate] = useState(null)
+  const [detailVenteValues, setDetailVenteValues] = useState({})
+  const [detailVenteSearch, setDetailVenteSearch] = useState('')
+  const [detailVenteBusy, setDetailVenteBusy] = useState(false)
+  function ouvrirDetailVente(date) { setDetailVenteDate(date); setDetailVenteValues({}); setDetailVenteSearch(''); setErr('') }
+  async function enregistrerDetailVente() {
+    const lignes = Object.entries(detailVenteValues).filter(([, v]) => v !== '' && N(v) > 0)
+    if (!lignes.length) { setErr('Indiquez au moins un produit vendu.'); return }
+    setDetailVenteBusy(true); setErr('')
+    const rows = lignes.map(([produit, v]) => ({
+      station_id: stationId, categorie: 'superette', type: 'sortie', source: 'vente',
+      produit, quantite: N(v), note: 'Détail ajouté depuis Mes dernières entrées/sorties',
+      date_mouvement: detailVenteDate, created_by: session.user.id,
+    }))
+    const { error } = await supabase.from('stock_movements').insert(rows)
+    setDetailVenteBusy(false)
+    if (error) { setErr(error.message); return }
+    flash(`${rows.length} produit(s) détaillé(s)`)
+    setDetailVenteDate(null); setDetailVenteValues({})
+    load()
+  }
   const [metricOuvert, setMetricOuvert] = useState(null)   // null | 'seuil' | 'ecart' | 'vendeuse' — quelle métrique est dépliée
   const [voirCommeVendeuse, setVoirCommeVendeuse] = useState(false)   // admin : bascule pour voir l'écran exact de la vendeuse sur Supérette
   useEffect(() => { setJournalPage(1); setStockPage(1); setStockSearch(''); setMetricOuvert(null); setVoirCommeVendeuse(false) }, [catTab])
@@ -187,7 +222,7 @@ export default function Stock() {
   function theoriqueDe(cat, produit) { return N((theorique.find(t => t.categorie === cat && t.produit === produit) || {}).stock_theorique) }
   function startInventaire() {
     setInventaireCat(isVendeuse ? 'superette' : catTab)
-    setInventaireSearch(''); setInventaireValues({}); setInventaireNouveau(null); setErr(''); setInventaireOpen(true)
+    setInventaireSearch(''); setInventaireValues({}); setInventaireNouveau(null); setCompleterProduit(null); setErr(''); setInventaireOpen(true)
   }
   async function enregistrerInventaire() {
     const entries = Object.entries(inventaireValues).filter(([, v]) => v !== '' && v != null)
@@ -218,6 +253,44 @@ export default function Stock() {
       nom: nomPropose || '', unite: 'unité', prix_achat: '', prix_vente: '', seuil: '',
       conditionnement_nom: '', conditionnement_qte: '', prix_achat_gros: '', compte: '',
     })
+  }
+
+  const infosManquantes = (p) => p.prix_achat == null || p.prix_vente == null || !N(p.seuil)
+  function ouvrirCompletion(p) {
+    setCompleterProduit(p)
+    setCompleterForm({
+      seuil: '', unite: p.unite || '', prix_achat: p.prix_achat ?? '', prix_vente: p.prix_vente ?? '',
+      conditionnement_nom: p.conditionnement_nom || '', conditionnement_qte: p.conditionnement_qte ?? '',
+    })
+  }
+  async function enregistrerCompletion() {
+    const p = completerProduit
+    const f = completerForm
+    setCompleterBusy(true); setErr('')
+    const { error } = await supabase.rpc('completer_produit_manquant', {
+      p_product_id: p.id,
+      p_seuil: f.seuil !== '' ? numFR(f.seuil) : null,
+      p_unite: f.unite || null,
+      p_conditionnement_nom: f.conditionnement_nom || null,
+      p_conditionnement_qte: f.conditionnement_qte !== '' ? numFR(f.conditionnement_qte) : null,
+      p_prix_achat: f.prix_achat !== '' ? numFR(f.prix_achat) : null,
+      p_prix_vente: f.prix_vente !== '' ? numFR(f.prix_vente) : null,
+    })
+    setCompleterBusy(false)
+    if (error) { setErr(error.message); return }
+    // Ne comble que les trous côté base (voir la RPC) — on reflète ici la même règle pour l'état
+    // local, sans écraser une valeur déjà présente si jamais le formulaire en proposait une autre.
+    setProducts(ps => ps.map(x => x.id !== p.id ? x : {
+      ...x,
+      seuil: (!N(x.seuil) && f.seuil !== '') ? numFR(f.seuil) : x.seuil,
+      unite: x.unite == null && f.unite ? f.unite : x.unite,
+      conditionnement_nom: x.conditionnement_nom == null && f.conditionnement_nom ? f.conditionnement_nom : x.conditionnement_nom,
+      conditionnement_qte: x.conditionnement_qte == null && f.conditionnement_qte !== '' ? numFR(f.conditionnement_qte) : x.conditionnement_qte,
+      prix_achat: x.prix_achat == null && f.prix_achat !== '' ? numFR(f.prix_achat) : x.prix_achat,
+      prix_vente: x.prix_vente == null && f.prix_vente !== '' ? numFR(f.prix_vente) : x.prix_vente,
+    }))
+    flash('Infos produit complétées')
+    setCompleterProduit(null)
   }
   async function creerProduitInventaire() {
     const nf = inventaireNouveau
@@ -352,6 +425,8 @@ export default function Stock() {
     { key: 'produit', header: 'Produit', render: m => m.produit || m.categorie },
     { key: 'type', header: 'Type', render: m => <Badge tone={STOCK_MOVEMENT_TONES[m.type] || 'idle'}>{STOCK_SOURCE_TONES[m.source]?.label || MOVEMENT_LABEL[m.type] || m.type}</Badge> },
     { key: 'valeur', header: 'Qté / Montant', numeric: true, align: 'right', render: m => m.valeur != null ? fcfa(m.valeur) : N(m.quantite) },
+    { key: 'actions', header: '', align: 'right', render: m => (m.categorie === 'superette' && m.source === 'vente' && !m.produit)
+      ? <Button size="sm" onClick={() => ouvrirDetailVente(m.date_mouvement)}>Détailler les produits</Button> : null },
   ]
 
   return (
@@ -508,13 +583,27 @@ export default function Stock() {
                   const th = theoriqueDe(inventaireCat, p.nom)
                   const v = inventaireValues[p.nom] ?? ''
                   const ecart = v !== '' ? N(v) - th : null
+                  const manque = infosManquantes(p)
+                  const enCompletion = completerProduit?.id === p.id
                   return (
-                    <div key={p.nom} style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', padding: 'var(--sp-3) var(--sp-4)', borderBottom: '1px solid var(--border-hairline)' }}>
-                      <span style={{ flex: '1 1 auto', font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{p.nom}</span>
-                      {p.statut === 'en_attente' && <Badge tone="warn">En attente de validation</Badge>}
-                      <span style={{ font: '400 12px/1.25 var(--font-ui)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>théorique {th.toLocaleString('fr-FR')} {p.unite || ''}</span>
-                      <Input size="sm" type="text" inputMode="decimal" numeric value={v} onChange={e => setInventaireValues(p2 => ({ ...p2, [p.nom]: e.target.value }))} placeholder="compté" style={{ width: 90 }} />
-                      {ecart != null && ecart !== 0 && <Badge tone={ecart > 0 ? 'ok' : 'alarm'}>{ecart > 0 ? '+' : ''}{ecart.toLocaleString('fr-FR')}</Badge>}
+                    <div key={p.nom} style={{ borderBottom: '1px solid var(--border-hairline)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', padding: 'var(--sp-3) var(--sp-4)' }}>
+                        <span style={{ flex: '1 1 auto', font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{p.nom}</span>
+                        {p.statut === 'en_attente' && <Badge tone="warn">En attente de validation</Badge>}
+                        {manque && <Button size="sm" tone={enCompletion ? 'dark' : 'neutral'} onClick={() => enCompletion ? setCompleterProduit(null) : ouvrirCompletion(p)}>{enCompletion ? 'Annuler' : 'Compléter les infos'}</Button>}
+                        <span style={{ font: '400 12px/1.25 var(--font-ui)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>théorique {th.toLocaleString('fr-FR')} {p.unite || ''}</span>
+                        <Input size="sm" type="text" inputMode="decimal" numeric value={v} onChange={e => setInventaireValues(p2 => ({ ...p2, [p.nom]: e.target.value }))} placeholder="compté" style={{ width: 90 }} />
+                        {ecart != null && ecart !== 0 && <Badge tone={ecart > 0 ? 'ok' : 'alarm'}>{ecart > 0 ? '+' : ''}{ecart.toLocaleString('fr-FR')}</Badge>}
+                      </div>
+                      {enCompletion && (
+                        <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'end', padding: 'var(--sp-3) var(--sp-4)', background: 'var(--surface-raised)' }}>
+                          {p.prix_achat == null && <Field label="Prix d'achat" style={{ flex: '1 1 130px' }}><Input type="text" inputMode="decimal" numeric value={completerForm.prix_achat} onChange={e => setCompleterForm(f => ({ ...f, prix_achat: e.target.value }))} /></Field>}
+                          {p.prix_vente == null && <Field label="Prix de vente" style={{ flex: '1 1 130px' }}><Input type="text" inputMode="decimal" numeric value={completerForm.prix_vente} onChange={e => setCompleterForm(f => ({ ...f, prix_vente: e.target.value }))} /></Field>}
+                          {!N(p.seuil) && <Field label="Seuil d'alerte" style={{ flex: '1 1 110px' }}><Input type="text" inputMode="decimal" numeric value={completerForm.seuil} onChange={e => setCompleterForm(f => ({ ...f, seuil: e.target.value }))} /></Field>}
+                          {!p.unite && <Field label="Unité" style={{ flex: '1 1 130px' }}><Input value={completerForm.unite} onChange={e => setCompleterForm(f => ({ ...f, unite: e.target.value }))} placeholder="ex : unité, bidon" /></Field>}
+                          <Button tone="primary" size="sm" disabled={completerBusy} onClick={enregistrerCompletion}>{completerBusy ? 'Enregistrement…' : 'Enregistrer'}</Button>
+                        </div>
+                      )}
                     </div>
                   )
                 }) : (
@@ -745,8 +834,30 @@ export default function Stock() {
       {vueVendeuse && (() => {
         const recent = mvts.filter(m => m.categorie === 'superette').slice(0, 15)
         return (
-          <Panel title="Mes dernières entrées" flush>
+          <Panel title="Mes dernières entrées/sorties" flush>
             {recent.length ? <DataTable columns={recentColumns} rows={recent} /> : <PanelEmpty icon="calendar-days" label="Rien enregistré pour l'instant" />}
+          </Panel>
+        )
+      })()}
+
+      {vueVendeuse && detailVenteDate && (() => {
+        const sup = products.filter(p => p.categorie === 'superette' && (!detailVenteSearch || p.nom.toLowerCase().includes(detailVenteSearch.toLowerCase())))
+        const nbSaisis = Object.values(detailVenteValues).filter(v => v !== '' && N(v) > 0).length
+        return (
+          <Panel title={`Détailler la vente du ${frDate(detailVenteDate)}`} actions={<Button size="sm" onClick={() => setDetailVenteDate(null)}>Fermer</Button>}>
+            <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
+              Ce montant a été déclaré sans dire quels articles ont été vendus. Indiquez ici les quantités de chaque produit — ça n'enregistre pas de nouvelle vente, juste le détail de celle déjà déclarée ce jour-là.
+            </p>
+            <Input size="sm" value={detailVenteSearch} onChange={e => setDetailVenteSearch(e.target.value)} placeholder="Rechercher un produit…" style={{ marginBottom: 'var(--sp-4)' }} />
+            <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)' }}>
+              {sup.length ? sup.map(p => (
+                <div key={p.nom} style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', padding: 'var(--sp-3) var(--sp-4)', borderBottom: '1px solid var(--border-hairline)' }}>
+                  <span style={{ flex: '1 1 auto', font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{p.nom}</span>
+                  <Input size="sm" type="text" inputMode="decimal" numeric value={detailVenteValues[p.nom] ?? ''} onChange={e => setDetailVenteValues(v => ({ ...v, [p.nom]: e.target.value }))} placeholder="qté vendue" style={{ width: 100 }} />
+                </div>
+              )) : <PanelEmpty icon="search" label="Aucun produit ne correspond" />}
+            </div>
+            <Button tone="primary" style={{ marginTop: 'var(--sp-4)' }} disabled={detailVenteBusy || !nbSaisis} onClick={enregistrerDetailVente}>{detailVenteBusy ? 'Enregistrement…' : `Enregistrer (${nbSaisis})`}</Button>
           </Panel>
         )
       })()}
