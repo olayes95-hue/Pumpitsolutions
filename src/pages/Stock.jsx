@@ -142,7 +142,7 @@ export default function Stock() {
     setCaissePanier(panier => {
       const i = panier.findIndex(l => l.nom === p.nom)
       if (i >= 0) return panier.map((l, j) => j === i ? { ...l, qte: l.qte + 1 } : l)
-      return [...panier, { nom: p.nom, prix_vente: N(p.prix_vente), prix_achat: N(p.prix_achat), qte: 1 }]
+      return [...panier, { id: p.id, nom: p.nom, prix_vente: N(p.prix_vente), prix_achat: N(p.prix_achat), qte: 1 }]
     })
   }
   function majQtePanier(nom, qte) { setCaissePanier(panier => qte > 0 ? panier.map(l => l.nom === nom ? { ...l, qte } : l) : panier.filter(l => l.nom !== nom)) }
@@ -150,6 +150,39 @@ export default function Stock() {
   const caisseMonnaie = caisseRecu !== '' ? N(caisseRecu) - caisseTotal : null
   const [caisseNouveau, setCaisseNouveau] = useState(null)   // null | {nom, prix_achat, prix_vente} — créer un produit absent du catalogue, directement depuis la caisse
   const [caisseNouveauBusy, setCaisseNouveauBusy] = useState(false)
+  // Modifier un prix déjà renseigné (pas juste compléter un trou, cf. completer_produit_manquant
+  // plus haut) — demande explicite de l'utilisateur, "avec historisation". Si manage_products :
+  // écriture directe sur products, déjà historisée automatiquement (trigger
+  // trg_log_product_price_history → price_history, visible dans Produits & prix > Historique).
+  // Sinon : passe par product_price_requests (même mécanisme que Products.jsx), en attente de
+  // validation par le directeur — historisée dès l'approbation (apply_price_request déclenche
+  // la même mise à jour products, donc le même trigger).
+  const [prixEditId, setPrixEditId] = useState(null)
+  const [prixEditForm, setPrixEditForm] = useState({})
+  const [prixEditBusy, setPrixEditBusy] = useState(false)
+  function ouvrirPrixEdit(p) { setPrixEditId(p.id); setPrixEditForm({ prix_achat: p.prix_achat ?? '', prix_vente: p.prix_vente ?? '' }) }
+  async function enregistrerPrixEdit(p) {
+    const prix_achat = prixEditForm.prix_achat !== '' ? numFR(prixEditForm.prix_achat) : null
+    const prix_vente = prixEditForm.prix_vente !== '' ? numFR(prixEditForm.prix_vente) : null
+    setPrixEditBusy(true); setErr('')
+    if (peutEditerProduits) {
+      const { error } = await supabase.from('products').update({ prix_achat, prix_vente }).eq('id', p.id)
+      setPrixEditBusy(false)
+      if (error) { setErr(error.message); return }
+      setProducts(ps => ps.map(x => x.id === p.id ? { ...x, prix_achat, prix_vente } : x))
+      flash('Prix mis à jour')
+    } else {
+      const rows = []
+      if (prix_achat != null && prix_achat !== N(p.prix_achat)) rows.push({ product_id: p.id, station_id: stationId, champ: 'prix_achat', prix_actuel: p.prix_achat, prix_demande: prix_achat, demande_par: session.user.id })
+      if (prix_vente != null && prix_vente !== N(p.prix_vente)) rows.push({ product_id: p.id, station_id: stationId, champ: 'prix_vente', prix_actuel: p.prix_vente, prix_demande: prix_vente, demande_par: session.user.id })
+      if (!rows.length) { setPrixEditBusy(false); setPrixEditId(null); return }
+      const { error } = await supabase.from('product_price_requests').insert(rows)
+      setPrixEditBusy(false)
+      if (error) { setErr(error.message); return }
+      flash('Demande de correction envoyée au directeur')
+    }
+    setPrixEditId(null)
+  }
   async function creerProduitCaisse() {
     const nom = (caisseNouveau.nom || '').trim()
     if (!nom) { setErr('Donnez un nom à l\'article.'); return }
@@ -180,8 +213,17 @@ export default function Stock() {
       note: 'Vente caisse', ref, date_mouvement: today(), created_by: session.user.id,
     }))
     const { error } = await supabase.from('stock_movements').insert(rows)
+    if (error) { setCaisseBusy(false); setErr(error.message); return }
+    // Compte comme "déjà détaillé" dans la réconciliation CA supérette de Submit.jsx — origine
+    // 'caisse' pour ne jamais être effacé par sa propre sauvegarde (migration_v228).
+    const ventes = caissePanier.map(l => ({
+      station_id: stationId, report_date: today(), product_id: l.id || null, nom: l.nom,
+      quantite: l.qte, prix_vente: l.prix_vente, montant: l.prix_vente * l.qte,
+      created_by: session.user.id, origine: 'caisse',
+    }))
+    const { error: err2 } = await supabase.from('superette_sales').insert(ventes)
     setCaisseBusy(false)
-    if (error) { setErr(error.message); return }
+    if (err2) { setErr(err2.message); return }
     flash(`Vente enregistrée — ${fcfa(caisseTotal)}`)
     setCaissePanier([]); setCaisseRecu('')
     load()
@@ -613,12 +655,27 @@ export default function Stock() {
                     </div>
                   ) : (<>
                     <div style={{ maxHeight: 420, overflowY: 'auto', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)' }}>
-                      {supProducts.length ? supProducts.map(p => (
-                        <div key={p.nom} onClick={() => ajouterAuPanier(p)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-3)', padding: 'var(--sp-3) var(--sp-4)', borderBottom: '1px solid var(--border-hairline)', cursor: 'pointer' }}>
-                          <span style={{ font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{p.nom}</span>
-                          <span style={{ font: '600 14px/1.3 var(--font-ui)', color: 'var(--text-muted)' }}>{p.prix_vente != null ? fcfa(p.prix_vente) : '—'}</span>
-                        </div>
-                      )) : <PanelEmpty icon="search" label="Aucun produit ne correspond" />}
+                      {supProducts.length ? supProducts.map(p => {
+                        const enEdition = prixEditId === p.id
+                        return (
+                          <div key={p.nom} style={{ borderBottom: '1px solid var(--border-hairline)' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-3) var(--sp-4)' }}>
+                              <div onClick={() => ajouterAuPanier(p)} style={{ flex: '1 1 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-3)', cursor: 'pointer' }}>
+                                <span style={{ font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{p.nom}</span>
+                                <span style={{ font: '600 14px/1.3 var(--font-ui)', color: 'var(--text-muted)' }}>{p.prix_vente != null ? fcfa(p.prix_vente) : '—'}</span>
+                              </div>
+                              <Button size="sm" onClick={e => { e.stopPropagation(); enEdition ? setPrixEditId(null) : ouvrirPrixEdit(p) }}>{enEdition ? 'Fermer' : 'Modifier le prix'}</Button>
+                            </div>
+                            {enEdition && (
+                              <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'end', padding: 'var(--sp-3) var(--sp-4)', background: 'var(--surface-raised)' }}>
+                                <Field label="Prix d'achat" style={{ flex: '1 1 130px' }}><Input type="text" inputMode="decimal" numeric value={prixEditForm.prix_achat} onChange={e => setPrixEditForm(f => ({ ...f, prix_achat: e.target.value }))} /></Field>
+                                <Field label="Prix de vente" style={{ flex: '1 1 130px' }}><Input type="text" inputMode="decimal" numeric value={prixEditForm.prix_vente} onChange={e => setPrixEditForm(f => ({ ...f, prix_vente: e.target.value }))} /></Field>
+                                <Button tone="primary" size="sm" disabled={prixEditBusy} onClick={() => enregistrerPrixEdit(p)}>{prixEditBusy ? 'Enregistrement…' : (peutEditerProduits ? 'Enregistrer' : 'Envoyer au directeur')}</Button>
+                              </div>
+                            )}
+                          </div>
+                        )
+                      }) : <PanelEmpty icon="search" label="Aucun produit ne correspond" />}
                     </div>
                     <Button size="sm" style={{ marginTop: 'var(--sp-3)' }} onClick={() => setCaisseNouveau({ nom: caisseSearch.trim(), prix_achat: '', prix_vente: '' })}>+ Produit absent de la liste</Button>
                   </>)}
