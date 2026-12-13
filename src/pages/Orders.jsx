@@ -805,20 +805,34 @@ export default function Orders() {
         </>)}
 
         {mainTab === 'receptions' && !isPompiste && (() => {
-          const rows = allReceptions.filter(r => (r.fuel_orders?.produit || '') === recProduit).slice(0, 20)
+          // Carburant filtré par produit (essence/gasoil sont LE produit) ; gaz/lubrifiant/
+          // supérette filtrés par catégorie (plusieurs produits possibles chacun) — manquaient
+          // ici alors que leurs réceptions sont bien dans order_receptions (signalé par l'utilisateur).
+          const RECEPTION_FILTERS = [
+            { value: 'essence', label: 'Essence', match: r => r.fuel_orders?.produit === 'essence' },
+            { value: 'gasoil', label: 'Gasoil', match: r => r.fuel_orders?.produit === 'gasoil' },
+            { value: 'gaz', label: 'Gaz', match: r => r.fuel_orders?.categorie === 'gaz' },
+            { value: 'lubrifiant', label: 'Lubrifiant', match: r => r.fuel_orders?.categorie === 'lubrifiant' },
+            { value: 'superette', label: 'Supérette', match: r => r.fuel_orders?.categorie === 'superette' },
+          ].filter(f => activite(f.value === 'essence' || f.value === 'gasoil' ? 'carburant' : f.value))
+          const filtreActif = RECEPTION_FILTERS.find(f => f.value === recProduit) || RECEPTION_FILTERS[0]
+          const rows = allReceptions.filter(r => filtreActif?.match(r)).slice(0, 20)
+          const uniteDe = (r) => r.fuel_orders?.categorie === 'carburant' || !r.fuel_orders?.categorie ? ' L'
+            : ' ' + (products.find(p => p.categorie === r.fuel_orders.categorie && p.nom === r.fuel_orders.produit)?.unite || 'unité')
           const recColumns = [
             { key: 'report_date', header: 'Date', render: r => frDate(r.report_date) },
+            { key: 'produit', header: 'Produit', render: r => r.fuel_orders?.produit || '—' },
             { key: 'order_id', header: 'Commande', render: r => r.fuel_orders?.date_proposition
-              ? <span title={`id ${r.order_id}`}>{frDate(r.fuel_orders.date_proposition)} · {N(r.fuel_orders.quantite_commandee).toLocaleString('fr-FR')} L</span>
+              ? <span title={`id ${r.order_id}`}>{frDate(r.fuel_orders.date_proposition)} · {N(r.fuel_orders.quantite_commandee).toLocaleString('fr-FR')}{uniteDe(r)}</span>
               : <Tag>#{r.order_id}</Tag> },
             { key: 'cuve', header: 'Cuve avant → après', render: r => r.cuve_avant != null && r.cuve_apres != null
               ? `${N(r.cuve_avant).toLocaleString('fr-FR')} → ${N(r.cuve_apres).toLocaleString('fr-FR')} L` : '—' },
-            { key: 'quantite_recue', header: 'Quantité', numeric: true, align: 'right', render: r => N(r.quantite_recue).toLocaleString('fr-FR') + ' L' },
+            { key: 'quantite_recue', header: 'Quantité', numeric: true, align: 'right', render: r => N(r.quantite_recue).toLocaleString('fr-FR') + uniteDe(r) },
             { key: 'statut', header: 'Statut commande', render: r => { const st = ORDER_STATUS_TONES[r.fuel_orders?.statut] || {}; return <Badge tone={st.tone || 'idle'}>{st.label || r.fuel_orders?.statut}</Badge> } },
           ]
           return (<>
             <div style={{ padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
-              <Tabs items={[{ value: 'essence', label: 'Essence' }, { value: 'gasoil', label: 'Gasoil' }]} value={recProduit} onChange={setRecProduit} />
+              <Tabs items={RECEPTION_FILTERS.map(({ value, label }) => ({ value, label }))} value={filtreActif?.value} onChange={setRecProduit} />
             </div>
             <div style={{ marginTop: 'var(--sp-4)' }}>
               {rows.length ? <DataTable columns={recColumns} rows={rows} /> : <PanelEmpty icon="fuel" label="Aucune réception récente pour ce produit" />}
