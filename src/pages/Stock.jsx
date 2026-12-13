@@ -109,7 +109,8 @@ export default function Stock() {
   const [inventaireNouveau, setInventaireNouveau] = useState(null)   // null | objet brouillon
   const [inventaireCreateBusy, setInventaireCreateBusy] = useState(false)
   const [metricOuvert, setMetricOuvert] = useState(null)   // null | 'seuil' | 'ecart' | 'vendeuse' — quelle métrique est dépliée
-  useEffect(() => { setJournalPage(1); setStockPage(1); setStockSearch(''); setMetricOuvert(null) }, [catTab])
+  const [voirCommeVendeuse, setVoirCommeVendeuse] = useState(false)   // admin : bascule pour voir l'écran exact de la vendeuse sur Supérette
+  useEffect(() => { setJournalPage(1); setStockPage(1); setStockSearch(''); setMetricOuvert(null); setVoirCommeVendeuse(false) }, [catTab])
 
   function openAction(action, overrides) { setNm({ ...blank(action), ...overrides }); setAction(action); setErr('') }
   function blank(action) {
@@ -255,6 +256,10 @@ export default function Stock() {
   // Catégories limitées aux activités de l'offre de la station.
   const cats = (isVendeuse ? [['superette', 'Supérette']] : CATS).filter(([k]) => activite(k))
   const catLabelOf = (v) => (cats.find(([k]) => k === v) || [])[1] || ''
+  // Écran exact de la vendeuse — soit elle l'est vraiment, soit un admin a activé la bascule
+  // "Voir comme la vendeuse" sur Supérette (demande explicite). Remplace isVendeuse dans tout
+  // le rendu ci-dessous (jamais dans blank()/permissions, qui restent liés au vrai rôle).
+  const vueVendeuse = isVendeuse || (isAdmin && catTab === 'superette' && voirCommeVendeuse)
   const premiereCat = cats[0]?.[0]
   useEffect(() => { if (premiereCat && !cats.some(([k]) => k === catTab)) setCatTab(premiereCat) }, [premiereCat, catTab])
 
@@ -358,14 +363,21 @@ export default function Stock() {
           stock/historique) : plus de sélecteur de catégorie dispersé ailleurs sur la page.
           Stock bas et écart lubrifiant à justifier remontent désormais dans Alertes (demande
           explicite de l'utilisateur) plutôt que dans un panneau local ici. ===== */}
-      {!isVendeuse && cats.length > 1 && (
+      {!vueVendeuse && cats.length > 1 && (
         <Tabs items={cats.map(([value, label]) => ({ value, label }))} value={catTab} onChange={setCatTab} />
+      )}
+
+      {isAdmin && catTab === 'superette' && voirCommeVendeuse && (
+        <AlertBanner tone="info" title="Vous voyez l'écran tel que la vendeuse le voit"
+          action={<Button size="sm" onClick={() => setVoirCommeVendeuse(false)}>Revenir à ma vue</Button>}>
+          Actions et tableau identiques aux siens — ce que vous enregistrez ici reste associé à votre compte.
+        </AlertBanner>
       )}
 
       {/* ===== MÉTRIQUES — d'abord l'état de la catégorie, avant même les actions (demande
           explicite de l'utilisateur). Certaines se déplient au clic pour montrer le détail,
           plutôt que d'imposer le tableau en permanence. ===== */}
-      {!isVendeuse && (
+      {!vueVendeuse && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--sp-4)' }}>
             {lowStockItemsCat.length > 0 ? (
@@ -421,7 +433,10 @@ export default function Stock() {
       )}
 
       {/* ===== ACTIONS GUIDÉES — tout le monde, en premier ===== */}
-      <Panel title={isVendeuse ? 'Supérette' : `Que voulez-vous faire ? — ${catLabelOf(catTab)}`}>
+      <Panel title={vueVendeuse ? 'Supérette' : `Que voulez-vous faire ? — ${catLabelOf(catTab)}`}
+        actions={isAdmin && catTab === 'superette' && !voirCommeVendeuse && (
+          <Button size="sm" onClick={() => setVoirCommeVendeuse(true)}>Voir comme la vendeuse</Button>
+        )}>
         {!action && !inventaireOpen ? (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-4)' }}>
             {/* Supérette seulement — gaz/lubrifiant passent toujours par Commandes (précisé par
@@ -481,7 +496,7 @@ export default function Stock() {
                 Comptez ce que vous voulez, dans l'ordre que vous voulez — seuls les articles avec une quantité saisie seront enregistrés. L'écart avec le stock théorique est calculé et ajouté automatiquement pour chacun. Article absent de la liste ? Créez-le directement.
               </AlertBanner>
               <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'end' }}>
-                {!isVendeuse && <Tag>{catLabelOf(inventaireCat)}</Tag>}
+                {!vueVendeuse && <Tag>{catLabelOf(inventaireCat)}</Tag>}
                 <Field label="Rechercher un article" style={{ flex: '2 1 220px' }}>
                   <Input value={inventaireSearch} onChange={e => setInventaireSearch(e.target.value)} placeholder="ex : savon, huile…" />
                 </Field>
@@ -527,7 +542,7 @@ export default function Stock() {
                 correction: "Dernier recours si l'écart ne s'explique par aucun mouvement normal — motif obligatoire, mouvement identifié distinctement.",
               }[action]}
             </AlertBanner>
-            {!isVendeuse && <Tag>{catLabelOf(nm.categorie)}</Tag>}
+            {!vueVendeuse && <Tag>{catLabelOf(nm.categorie)}</Tag>}
             {action === 'sortie' && (
               <Field label="Raison">
                 <Select value={nm.source} onChange={e => {
@@ -602,7 +617,7 @@ export default function Stock() {
       {/* ===== DÉTAIL DE LA CATÉGORIE SÉLECTIONNÉE — stock actuel (en cartes) ou historique,
           selon l'onglet choisi juste au-dessus ; la catégorie elle-même vient de catTab,
           choisi en haut de page. ===== */}
-      {!isVendeuse && (() => {
+      {!vueVendeuse && (() => {
         const catLabel = { gaz: 'Gaz', lubrifiant: 'Lubrifiant', superette: 'Supérette' }[catTab]
         const inPeriod = (d) => (!fYears.length || fYears.includes((d || '').slice(0, 4))) && (!fMonths.length || fMonths.includes((d || '').slice(5, 7)))
         const sortiesCat = sorties.filter(s => s.categorie === catTab && inPeriod(s.report_date))
@@ -725,8 +740,9 @@ export default function Stock() {
         )
       })()}
 
-      {/* ===== VENDEUSE — pas d'onglets par catégorie, juste ses dernières entrées supérette ===== */}
-      {isVendeuse && (() => {
+      {/* ===== VENDEUSE — pas d'onglets par catégorie, juste ses dernières entrées supérette.
+          Même bloc pour un admin qui a activé "Voir comme la vendeuse" (vueVendeuse). ===== */}
+      {vueVendeuse && (() => {
         const recent = mvts.filter(m => m.categorie === 'superette').slice(0, 15)
         return (
           <Panel title="Mes dernières entrées" flush>
