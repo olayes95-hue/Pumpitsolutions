@@ -10,14 +10,15 @@ export const ALERT_TONES = {
   RELEVE_COMPTEUR_MANQUANT: { label: 'Relevé compteur non mis à jour', tone: 'info' },
   DONNEES_INCOHERENTES: { label: 'Données compteur/cuve à vérifier', tone: 'info' },
   STOCK_BAS: { label: 'Stock bas carburant', tone: 'alarm' },
-  STOCK_BAS_GAZ: { label: 'Stock bas gaz', tone: 'warn' },
-  STOCK_BAS_LUBRIFIANT: { label: 'Stock bas lubrifiant', tone: 'warn' },
+  STOCK_BAS_GAZ: { label: 'Stock bas gaz', tone: 'alarm' },
+  STOCK_BAS_LUBRIFIANT: { label: 'Stock bas lubrifiant', tone: 'alarm' },
+  STOCK_BAS_SUPERETTE: { label: 'Stock bas supérette', tone: 'alarm' },
   ECART_STOCK: { label: 'Écart de cuve (coulage ?)', tone: 'alarm' },
   PERTE_LIVRAISON: { label: 'Perte livraison > 5%', tone: 'alarm' },
   BONS_INEXPLIQUES: { label: 'Bons disparus (inexpliqué)', tone: 'alarm' },
   ECART_PAIEMENT_CARBURANT: { label: 'Paiement carburant ≠ litres déclarés', tone: 'warn' },
   MANQUE_A_VERSER_MENSUEL: { label: 'Manque à verser du mois', tone: 'alarm' },
-  ECART_INVENTAIRE: { label: "Écart d'inventaire", tone: 'alarm' },
+  ECART_INVENTAIRE: { label: 'Écart lubrifiant à justifier (théorique ≠ déclaré)', tone: 'alarm' },
   POINT_MANQUANT: { label: 'Point du jour manquant', tone: 'info' },
 }
 

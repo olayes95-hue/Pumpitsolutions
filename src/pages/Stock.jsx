@@ -65,7 +65,6 @@ export default function Stock() {
   // `stock`/`theorique`/etc. utilisés par l'inventaire plus bas, pour ne jamais mélanger les deux.
   const [stockConsolide, setStockConsolide] = useState([])
   const [valeurConsolide, setValeurConsolide] = useState([])
-  const [consolideCat, setConsolideCat] = useState(null)
   const stationIdsKey = stationIdsActifs.join(',')
   useEffect(() => {
     if (!vueConsolidee) return
@@ -111,13 +110,12 @@ export default function Stock() {
 
   function openAction(action, overrides) { setNm({ ...blank(action), ...overrides }); setAction(action); setErr('') }
   function blank(action) {
-    // "J'ai reçu une livraison" ne concerne QUE la supérette — gaz et lubrifiant passent
-    // toujours par Commandes (réceptionner_commande écrit déjà dans stock_movements à la
-    // réception) : une entrée manuelle ici pour ces deux-là ferait doublon avec une vraie
-    // réception, ou pire, un double comptage. Précisé par l'utilisateur, jamais utilisé en
-    // pratique pour gaz/lubrifiant — la catégorie par défaut, et les seules proposées, ne
-    // sont donc plus que supérette pour cette action précise (voir aussi le Select plus bas).
-    const categorie = action === 'entree' ? 'superette' : (isVendeuse ? 'superette' : (activite('gaz') ? 'gaz' : activite('lubrifiant') ? 'lubrifiant' : 'superette'))
+    // La catégorie se choisit en premier, en haut de page — toute action lancée depuis cette
+    // page porte donc sur catTab, plus de second choix redondant dans le formulaire. "J'ai reçu
+    // une livraison" n'est de toute façon proposée que si catTab='superette' : gaz et
+    // lubrifiant passent toujours par Commandes (réceptionner_commande écrit déjà dans
+    // stock_movements à la réception) — une entrée manuelle ici ferait doublon avec une vraie réception.
+    const categorie = isVendeuse ? 'superette' : catTab
     const base = { categorie, produit: '', quantite: '', qteCartons: '', qteUnites: '', valeur: '', note: '', date_mouvement: today() }
     if (action === 'sortie') return { ...base, type: 'sortie', source: 'casse' }
     if (action === 'ajustement') return { ...base, type: 'ajustement', source: 'inventaire' }
@@ -184,7 +182,7 @@ export default function Stock() {
 
   function theoriqueDe(cat, produit) { return N((theorique.find(t => t.categorie === cat && t.produit === produit) || {}).stock_theorique) }
   function startInventaire() {
-    setInventaireCat(isVendeuse ? 'superette' : (premiereCat || 'superette'))
+    setInventaireCat(isVendeuse ? 'superette' : catTab)
     setInventaireSearch(''); setInventaireValues({}); setInventaireNouveau(null); setErr(''); setInventaireOpen(true)
   }
   async function enregistrerInventaire() {
@@ -250,35 +248,36 @@ export default function Stock() {
     setInventaireNouveau(null); setInventaireCreateBusy(false)
   }
 
-  const valTotal = valeur.reduce((s, v) => s + N(v.valeur), 0)
   const stockByCat = useMemo(() => { const o = {}; stock.forEach(s => { (o[s.categorie] = o[s.categorie] || []).push(s) }); return o }, [stock])
   // Catégories limitées aux activités de l'offre de la station.
   const cats = (isVendeuse ? [['superette', 'Supérette']] : CATS).filter(([k]) => activite(k))
+  const catLabelOf = (v) => (cats.find(([k]) => k === v) || [])[1] || ''
   const premiereCat = cats[0]?.[0]
   useEffect(() => { if (premiereCat && !cats.some(([k]) => k === catTab)) setCatTab(premiereCat) }, [premiereCat, catTab])
-  useEffect(() => { if (premiereCat && !consolideCat) setConsolideCat(premiereCat) }, [premiereCat, consolideCat])
 
   // Stock consolidé : total par produit sur toutes les stations (station_id gardé pour le détail).
   const stockConsolideParProduit = useMemo(() => {
     const byProduit = {}
     for (const s of stockConsolide) {
-      if (s.categorie !== consolideCat) continue
+      if (s.categorie !== catTab) continue
       const r = byProduit[s.produit] || { produit: s.produit, stock: 0, parStation: [] }
       r.stock += N(s.stock); r.parStation.push({ station: stations.find(st => st.id === s.station_id)?.nom || s.station_id, stock: N(s.stock) })
       byProduit[s.produit] = r
     }
     return Object.values(byProduit).sort((a, b) => a.produit.localeCompare(b.produit))
-  }, [stockConsolide, consolideCat, stations])
+  }, [stockConsolide, catTab, stations])
   const valeurConsolideParCat = useMemo(() => {
     const o = {}
     for (const v of valeurConsolide) o[v.categorie] = (o[v.categorie] || 0) + N(v.valeur)
     return o
   }, [valeurConsolide])
 
-  // Produits sous seuil, toutes catégories confondues (gaz, lubrifiant, supérette).
+  // Produits sous seuil — alerte désormais remontée dans Alertes (STOCK_BAS_GAZ/LUBRIFIANT/
+  // SUPERETTE), gardé ici seulement pour le Kpi "Produits sous seuil" de la catégorie active.
   const lowStockItems = useMemo(() => stock
     .map(s => ({ ...s, pr: products.find(p => p.categorie === s.categorie && p.nom === s.produit) }))
     .filter(s => s.pr && N(s.stock) < N(s.pr.seuil)), [stock, products])
+  const lowStockItemsCat = useMemo(() => lowStockItems.filter(s => s.categorie === catTab), [lowStockItems, catTab])
 
   // Tendance = dernier écart (jour − veille) connu par produit, tiré de v_sorties_deduites
   // (déjà trié report_date desc) : le premier match par produit est donc le plus récent.
@@ -297,7 +296,6 @@ export default function Stock() {
   const ecartRows = useMemo(() => theorique
     .filter(t => t.categorie === 'lubrifiant')
     .map(t => ({ ...t, ecart: N(t.stock_declare) - N(t.stock_theorique) })), [theorique])
-  const ecartsAJustifier = useMemo(() => ecartRows.filter(r => Math.abs(r.ecart) >= 0.5), [ecartRows])
 
   const REGUL_SOURCES = ['casse', 'perte', 'consommation_interne', 'retour_fournisseur', 'retour_client', 'vente', 'correction_inventaire']
   const histRows = useMemo(() => snapshots
@@ -343,33 +341,21 @@ export default function Stock() {
       {msg && <AlertBanner tone="ok" title="Succès">{msg}</AlertBanner>}
       {err && <AlertBanner tone="alarm" title="Erreur">{err}</AlertBanner>}
 
-      {/* ===== À FAIRE — ce qui réclame une action, avant même les boutons pour agir
-          (demande explicite de l'utilisateur : voir d'abord ce qui est urgent). ===== */}
-      {!isVendeuse && (lowStockItems.length > 0 || ecartsAJustifier.length > 0) && (
-        <Panel title="À faire" status="alarm">
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
-            {lowStockItems.length > 0 && (
-              <AlertBanner tone="alarm" title={`Stock bas — ${lowStockItems.length} produit${lowStockItems.length > 1 ? 's' : ''}`}>
-                {lowStockItems.map(s => `${s.produit} (${N(s.stock)}/${N(s.pr.seuil)})`).join(' · ')}
-              </AlertBanner>
-            )}
-            {ecartsAJustifier.length > 0 && (
-              <AlertBanner tone="alarm" title={`Écart lubrifiant à justifier — ${ecartsAJustifier.length} produit${ecartsAJustifier.length > 1 ? 's' : ''}`}
-                action={<Button size="sm" tone="alarm" onClick={() => { setCatTab('lubrifiant'); openAction('sortie', { categorie: 'lubrifiant', produit: ecartsAJustifier[0].produit }) }}>Expliquer</Button>}>
-                Stock déclaré ≠ stock théorique (mouvements enregistrés) : {ecartsAJustifier.map(r => `${r.produit} (${r.ecart > 0 ? '+' : ''}${r.ecart})`).join(' · ')}
-              </AlertBanner>
-            )}
-          </div>
-        </Panel>
+      {/* ===== CATÉGORIE — premier choix de la page, pilote tout le reste (actions, métriques,
+          stock/historique) : plus de sélecteur de catégorie dispersé ailleurs sur la page.
+          Stock bas et écart lubrifiant à justifier remontent désormais dans Alertes (demande
+          explicite de l'utilisateur) plutôt que dans un panneau local ici. ===== */}
+      {!isVendeuse && cats.length > 1 && (
+        <Tabs items={cats.map(([value, label]) => ({ value, label }))} value={catTab} onChange={setCatTab} />
       )}
 
       {/* ===== ACTIONS GUIDÉES — tout le monde, en premier ===== */}
-      <Panel title={isVendeuse ? 'Supérette' : 'Que voulez-vous faire ?'}>
+      <Panel title={isVendeuse ? 'Supérette' : `Que voulez-vous faire ? — ${catLabelOf(catTab)}`}>
         {!action && !inventaireOpen ? (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-4)' }}>
             {/* Supérette seulement — gaz/lubrifiant passent toujours par Commandes (précisé par
                 l'utilisateur), jamais par une livraison déclarée ici. */}
-            {cats.some(([v]) => v === 'superette') && <ActionTile icon="download" title="J'ai reçu une livraison" desc="Réapprovisionnement supérette — gaz/lubrifiant se gèrent dans Commandes" onClick={() => openAction('entree')} />}
+            {(isVendeuse || catTab === 'superette') && <ActionTile icon="download" title="J'ai reçu une livraison" desc="Réapprovisionnement supérette — gaz/lubrifiant se gèrent dans Commandes" onClick={() => openAction('entree')} />}
             <ActionTile icon="rotate-ccw" title="Autre mouvement" desc="Casse, perte, consommation interne, retour…" onClick={() => openAction('sortie')} />
             <ActionTile icon="wrench" title="Corriger après inventaire" desc="Ajuster si le compte réel diffère, article par article" onClick={() => openAction('ajustement')} />
             <ActionTile icon="clipboard-check" title="Faire un inventaire complet" desc="Saisir le comptage de plusieurs articles en une fois" onClick={startInventaire} />
@@ -424,11 +410,7 @@ export default function Stock() {
                 Comptez ce que vous voulez, dans l'ordre que vous voulez — seuls les articles avec une quantité saisie seront enregistrés. L'écart avec le stock théorique est calculé et ajouté automatiquement pour chacun. Article absent de la liste ? Créez-le directement.
               </AlertBanner>
               <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'end' }}>
-                {!isVendeuse && (
-                  <Field label="Type de produit" style={{ flex: '1 1 160px' }}>
-                    <Select value={inventaireCat} onChange={e => { setInventaireCat(e.target.value); setInventaireValues({}) }} options={cats.map(([v, l]) => ({ value: v, label: l }))} style={{ width: '100%' }} />
-                  </Field>
-                )}
+                {!isVendeuse && <Tag>{catLabelOf(inventaireCat)}</Tag>}
                 <Field label="Rechercher un article" style={{ flex: '2 1 220px' }}>
                   <Input value={inventaireSearch} onChange={e => setInventaireSearch(e.target.value)} placeholder="ex : savon, huile…" />
                 </Field>
@@ -474,12 +456,7 @@ export default function Stock() {
                 correction: "Dernier recours si l'écart ne s'explique par aucun mouvement normal — motif obligatoire, mouvement identifié distinctement.",
               }[action]}
             </AlertBanner>
-            {!isVendeuse && (
-              <Field label="Type de produit">
-                <Select value={nm.categorie} onChange={e => setNm({ ...nm, categorie: e.target.value, produit: '', quantite: '', qteCartons: '', qteUnites: '' })}
-                  options={(action === 'entree' ? cats.filter(([v]) => v === 'superette') : cats).map(([v, l]) => ({ value: v, label: l }))} style={{ width: '100%' }} />
-              </Field>
-            )}
+            {!isVendeuse && <Tag>{catLabelOf(nm.categorie)}</Tag>}
             {action === 'sortie' && (
               <Field label="Raison">
                 <Select value={nm.source} onChange={e => {
@@ -533,33 +510,25 @@ export default function Stock() {
         )}
       </Panel>
 
-      {/* Gaz promo (dépôt-vente) : mécanique distincte (NCE fournisseur, pas un simple ajout de
-          stock) donc son propre bouton, mais regroupé ici avec les autres déclarations plutôt
-          qu'isolé en bas de page — à côté de "J'ai reçu une livraison", pas confondu avec lui. */}
-      {has('gaz_promo') && <GazPromoReceptions />}
+      {/* Gaz promo (dépôt-vente) — propre à la catégorie Gaz, ne s'affiche que si c'est elle qui
+          est sélectionnée en haut de page. */}
+      {catTab === 'gaz' && has('gaz_promo') && <GazPromoReceptions />}
 
-      {/* ===== MÉTRIQUES — stock bas + valorisation, une seule ligne — gérant/pompiste/admin ===== */}
+      {/* ===== MÉTRIQUES — stock bas + valorisation de la catégorie sélectionnée. ===== */}
       {!isVendeuse && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--sp-4)' }}>
-          <Kpi label="Produits sous seuil" value={lowStockItems.length} status={lowStockItems.length > 0 ? 'alarm' : 'ok'} />
-          {isAdmin && valeur.map(v => <Kpi key={v.categorie} label={`Valeur stock ${v.categorie}`} value={fcfa(v.valeur)} />)}
-          {isAdmin && <Kpi label="VALEUR TOTALE" value={fcfa(valTotal)} status="accent" />}
+          <Kpi label={`Produits sous seuil — ${catLabelOf(catTab)}`} value={lowStockItemsCat.length} status={lowStockItemsCat.length > 0 ? 'alarm' : 'ok'} />
+          {isAdmin && <Kpi label={`Valeur stock ${catLabelOf(catTab)}`} value={fcfa(valeur.find(v => v.categorie === catTab)?.valeur || 0)} />}
         </div>
       )}
-      {!isVendeuse && lowStockItems.length > 0 && (
-        <AlertBanner tone="alarm" title="Stock bas">
-          {lowStockItems.map(s => `${s.produit} (${N(s.stock)}/${N(s.pr.seuil)})`).join(' · ')}
-        </AlertBanner>
-      )}
 
-      {/* ===== VUE CONSOLIDÉE — résumé en lecture sur toutes les stations accessibles, à côté du
-          reste de la page qui reste scopé à la station active (une livraison ou un inventaire
-          ne concerne qu'une station à la fois). ===== */}
+      {/* ===== VUE CONSOLIDÉE — résumé en lecture sur toutes les stations accessibles, pour la
+          catégorie sélectionnée — reste à côté du reste de la page qui reste scopé à la station
+          active (une livraison ou un inventaire ne concerne qu'une station à la fois). ===== */}
       {vueConsolidee && (
-        <Panel title="Stock consolidé — toutes les stations" status="accent">
+        <Panel title={`Stock consolidé — ${catLabelOf(catTab)}, toutes les stations`} status="accent">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
-            <Tabs items={cats.map(([value, label]) => ({ value, label }))} value={consolideCat} onChange={setConsolideCat} />
-            {isAdmin && <Kpi label={`Valeur stock ${(cats.find(([v]) => v === consolideCat) || [])[1] || ''} (toutes stations)`} value={fcfa(valeurConsolideParCat[consolideCat] || 0)} />}
+            {isAdmin && <Kpi label={`Valeur stock ${catLabelOf(catTab)} (toutes stations)`} value={fcfa(valeurConsolideParCat[catTab] || 0)} />}
             {stockConsolideParProduit.length ? (
               <DataTable columns={[
                 { key: 'produit', header: 'Produit', width: 240 },
@@ -571,9 +540,9 @@ export default function Stock() {
         </Panel>
       )}
 
-      {/* ===== 3 ONGLETS PAR CATÉGORIE — chacun regroupe TOUTES les infos de son pôle
-          (stock, suggestions de commande, écarts, historique, sorties déduites, journal) —
-          au lieu de panneaux séparés dispersés sur la page. ===== */}
+      {/* ===== DÉTAIL DE LA CATÉGORIE SÉLECTIONNÉE — stock actuel (en cartes) ou historique,
+          selon l'onglet choisi juste au-dessus ; la catégorie elle-même vient de catTab,
+          choisi en haut de page. ===== */}
       {!isVendeuse && (() => {
         const catLabel = { gaz: 'Gaz', lubrifiant: 'Lubrifiant', superette: 'Supérette' }[catTab]
         const inPeriod = (d) => (!fYears.length || fYears.includes((d || '').slice(0, 4))) && (!fMonths.length || fMonths.includes((d || '').slice(5, 7)))
@@ -596,7 +565,6 @@ export default function Stock() {
 
         return (
           <Panel title={catLabel} flush>
-            <Tabs items={cats.map(([value, label]) => ({ value, label }))} value={catTab} onChange={setCatTab} />
             <div style={{ padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
               <Tabs items={CAT_VIEWS} value={catView} onChange={setCatView} />
             </div>

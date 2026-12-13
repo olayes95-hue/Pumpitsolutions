@@ -5,8 +5,8 @@ const VALID_TONES = ['ok', 'warn', 'alarm', 'info']
 const VALID_BADGE_TONES = ['ok', 'warn', 'alarm', 'info', 'idle', 'accent']
 
 describe('ALERT_TONES', () => {
-  it('expose exactement les 16 types d’alerte connus', () => {
-    expect(Object.keys(ALERT_TONES)).toHaveLength(16)
+  it('expose exactement les 17 types d’alerte connus', () => {
+    expect(Object.keys(ALERT_TONES)).toHaveLength(17)
   })
 
   it('inclut les types compteur/cuve ajoutés (v35, v37)', () => {
