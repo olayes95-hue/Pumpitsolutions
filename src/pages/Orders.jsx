@@ -25,6 +25,7 @@ import { Pagination } from '../ds/pumpit/components/data/Pagination.jsx'
 import { EvidenceUpload } from '../ds/pumpit/components/evidence/EvidenceUpload.jsx'
 import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
 import { Kpi } from '../lib/Kpi.jsx'
+import GazPromoReceptions from '../components/GazPromoReceptions.jsx'
 const CATS = [['carburant', 'Carburant'], ['gaz', 'Gaz'], ['lubrifiant', 'Lubrifiant'], ['superette', 'Supérette']]
 // Lignes carburant par défaut (essence + gasoil commandés simultanément).
 const carbRows = () => [{ produit: 'essence', qte: '', bons: '', cheque: '', ref: '' }, { produit: 'gasoil', qte: '', bons: '', cheque: '', ref: '' }]
@@ -33,7 +34,7 @@ const blankNf = () => ({ categorie: 'carburant', mode_paiement: 'cheque', rows: 
 export default function Orders() {
   const { session, isAdmin, isPompiste, can } = useAuth()
   const { stationId } = useStation()
-  const { activite } = useOffre()
+  const { activite, has } = useOffre()
   // Catégories proposées : celles des activités de l'offre de la station. L'affichage des
   // commandes passées, lui, garde tous les libellés (CATS).
   const cats = CATS.filter(([k]) => activite(k))
@@ -551,6 +552,11 @@ export default function Orders() {
           ))}
         </div>
       )}
+
+      {/* Gaz promo (dépôt-vente) : mécanique distincte (NCE fournisseur, pas une commande
+          classique) mais reste une réception, donc regroupée ici plutôt que dans Stock —
+          demande explicite de l'utilisateur. */}
+      {has('gaz_promo') && <GazPromoReceptions />}
 
       {can('manage_orders') && !showPropose && (
         <Button tone="primary" onClick={() => setShowPropose(true)} style={{ alignSelf: 'flex-start' }}>+ Proposer une nouvelle commande</Button>

@@ -18,7 +18,7 @@ import { AlertBanner } from '../ds/pumpit/components/feedback/AlertBanner.jsx'
 import { DataTable } from '../ds/pumpit/components/data/DataTable.jsx'
 import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
 import { Kpi } from '../lib/Kpi.jsx'
-import GazPromoReceptions from '../components/GazPromoReceptions.jsx'
+import { KpiClicable } from '../lib/KpiClicable.jsx'
 
 const N = (v) => (v ? (numFR(v) ?? 0) : 0)
 const PAGE_SIZE = 15
@@ -57,7 +57,7 @@ export default function Stock() {
   const { session, isAdmin, isVendeuse, isPompiste, can } = useAuth()
   const peutEditerProduits = isAdmin || can('manage_products')
   const { stationId, stations, vueConsolidee, stationIdsActifs } = useStation()
-  const { activite, has } = useOffre()   // activités + fonctions incluses dans l'offre de la station courante
+  const { activite } = useOffre()   // activités incluses dans l'offre de la station courante
   // Vue consolidée (choisie dans le sélecteur de station global, "Toutes les stations") : un
   // résumé en lecture, à côté de tout le reste de la page qui reste volontairement scopé à la
   // station active — compter un inventaire ou déclarer une livraison ne veut rien dire "pour
@@ -108,7 +108,8 @@ export default function Stock() {
   // Products.jsx > "Produits à valider") et le directeur est notifié (table `notifications`).
   const [inventaireNouveau, setInventaireNouveau] = useState(null)   // null | objet brouillon
   const [inventaireCreateBusy, setInventaireCreateBusy] = useState(false)
-  useEffect(() => { setJournalPage(1); setStockPage(1); setStockSearch('') }, [catTab])
+  const [metricOuvert, setMetricOuvert] = useState(null)   // null | 'seuil' | 'ecart' | 'vendeuse' — quelle métrique est dépliée
+  useEffect(() => { setJournalPage(1); setStockPage(1); setStockSearch(''); setMetricOuvert(null) }, [catTab])
 
   function openAction(action, overrides) { setNm({ ...blank(action), ...overrides }); setAction(action); setErr('') }
   function blank(action) {
@@ -298,6 +299,16 @@ export default function Stock() {
   const ecartRows = useMemo(() => theorique
     .filter(t => t.categorie === 'lubrifiant')
     .map(t => ({ ...t, ecart: N(t.stock_declare) - N(t.stock_theorique) })), [theorique])
+  const ecartsAJustifierCat = useMemo(() => ecartRows.filter(r => Math.abs(r.ecart) >= 0.5), [ecartRows])
+
+  // Mouvements + saisie vendeuse du jour de la catégorie active — levés ici (plutôt que dans le
+  // panneau de détail plus bas) pour alimenter la métrique cliquable "Saisie vendeuse du jour".
+  const mvtsCat = useMemo(() => mvts.filter(m => m.categorie === catTab), [mvts, catTab])
+  const saisieJourCat = useMemo(() => {
+    if (catTab !== 'superette') return []
+    const ref = `saisie-vendeuse-${today()}`
+    return mvtsCat.filter(m => m.ref === ref)
+  }, [mvtsCat, catTab])
 
   const REGUL_SOURCES = ['casse', 'perte', 'consommation_interne', 'retour_fournisseur', 'retour_client', 'vente', 'correction_inventaire']
   const histRows = useMemo(() => snapshots
@@ -349,6 +360,64 @@ export default function Stock() {
           explicite de l'utilisateur) plutôt que dans un panneau local ici. ===== */}
       {!isVendeuse && cats.length > 1 && (
         <Tabs items={cats.map(([value, label]) => ({ value, label }))} value={catTab} onChange={setCatTab} />
+      )}
+
+      {/* ===== MÉTRIQUES — d'abord l'état de la catégorie, avant même les actions (demande
+          explicite de l'utilisateur). Certaines se déplient au clic pour montrer le détail,
+          plutôt que d'imposer le tableau en permanence. ===== */}
+      {!isVendeuse && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--sp-4)' }}>
+            {lowStockItemsCat.length > 0 ? (
+              <KpiClicable label="Produits sous seuil" value={lowStockItemsCat.length} status="alarm" icon="chevron-down"
+                ouvert={metricOuvert === 'seuil'} onToggle={() => setMetricOuvert(m => m === 'seuil' ? null : 'seuil')} />
+            ) : (
+              <Kpi label="Produits sous seuil" value={0} status="ok" />
+            )}
+            {isAdmin && <Kpi label={`Valeur stock ${catLabelOf(catTab)}`} value={fcfa(valeur.find(v => v.categorie === catTab)?.valeur || 0)} />}
+            {catTab === 'lubrifiant' && ecartRows.length > 0 && (
+              <KpiClicable label="Écart théorique/déclaré" value={ecartsAJustifierCat.length} status={ecartsAJustifierCat.length > 0 ? 'alarm' : 'ok'} icon="chevron-down"
+                ouvert={metricOuvert === 'ecart'} onToggle={() => setMetricOuvert(m => m === 'ecart' ? null : 'ecart')} />
+            )}
+            {catTab === 'superette' && isAdmin && (
+              <KpiClicable label="Saisie vendeuse du jour" value={saisieJourCat.length} icon="chevron-down"
+                ouvert={metricOuvert === 'vendeuse'} onToggle={() => setMetricOuvert(m => m === 'vendeuse' ? null : 'vendeuse')} />
+            )}
+          </div>
+
+          {metricOuvert === 'seuil' && (
+            <Panel title="Produits sous seuil" status="alarm">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                {lowStockItemsCat.map(s => (
+                  <div key={s.produit} style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-3)' }}>
+                    <span>{s.produit}</span>
+                    <b style={{ color: 'var(--state-alarm)' }}>{N(s.stock)} / {N(s.pr.seuil)}</b>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
+          {metricOuvert === 'ecart' && (
+            <Panel title="Théorique vs déclaré">
+              <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
+                Théorique = dernier stock déclaré + mouvements enregistrés depuis. Si l'écart n'est pas nul, cherche la cause (casse, perte…) avant de recourir à une correction d'inventaire.
+              </p>
+              <DataTable columns={ecartColumns} rows={ecartRows.map((r, i) => ({ ...r, id: i }))} />
+            </Panel>
+          )}
+          {metricOuvert === 'vendeuse' && (
+            <Panel title="Saisie vendeuse du jour">
+              {saisieJourCat.length ? (<>
+                <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', marginBottom: 'var(--sp-3)' }}>
+                  <Tag>{saisieJourCat.filter(m => m.source === 'vente').length} vendu(s)</Tag>
+                  <Tag>{saisieJourCat.filter(m => m.source === 'achat').length} reçu(s)</Tag>
+                  <Tag>{saisieJourCat.filter(m => m.source === 'perte').length} périmé(s)</Tag>
+                </div>
+                <DataTable columns={journalColumns} rows={saisieJourCat} />
+              </>) : <PanelEmpty icon="calendar-days" label="Rien saisi par la vendeuse aujourd'hui pour l'instant." />}
+            </Panel>
+          )}
+        </div>
       )}
 
       {/* ===== ACTIONS GUIDÉES — tout le monde, en premier ===== */}
@@ -512,18 +581,6 @@ export default function Stock() {
         )}
       </Panel>
 
-      {/* Gaz promo (dépôt-vente) — propre à la catégorie Gaz, ne s'affiche que si c'est elle qui
-          est sélectionnée en haut de page. */}
-      {catTab === 'gaz' && has('gaz_promo') && <GazPromoReceptions />}
-
-      {/* ===== MÉTRIQUES — stock bas + valorisation de la catégorie sélectionnée. ===== */}
-      {!isVendeuse && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 'var(--sp-4)' }}>
-          <Kpi label={`Produits sous seuil — ${catLabelOf(catTab)}`} value={lowStockItemsCat.length} status={lowStockItemsCat.length > 0 ? 'alarm' : 'ok'} />
-          {isAdmin && <Kpi label={`Valeur stock ${catLabelOf(catTab)}`} value={fcfa(valeur.find(v => v.categorie === catTab)?.valeur || 0)} />}
-        </div>
-      )}
-
       {/* ===== VUE CONSOLIDÉE — résumé en lecture sur toutes les stations accessibles, pour la
           catégorie sélectionnée — reste à côté du reste de la page qui reste scopé à la station
           active (une livraison ou un inventaire ne concerne qu'une station à la fois). ===== */}
@@ -549,13 +606,11 @@ export default function Stock() {
         const catLabel = { gaz: 'Gaz', lubrifiant: 'Lubrifiant', superette: 'Supérette' }[catTab]
         const inPeriod = (d) => (!fYears.length || fYears.includes((d || '').slice(0, 4))) && (!fMonths.length || fMonths.includes((d || '').slice(5, 7)))
         const sortiesCat = sorties.filter(s => s.categorie === catTab && inPeriod(s.report_date))
-        const mvtsCat = mvts.filter(m => m.categorie === catTab)
         const years = [...new Set([...mvtsCat.map(m => (m.date_mouvement || '').slice(0, 4)).filter(Boolean), today().slice(0, 4)])].sort()
         const jm = mvtsCat.filter(m =>
           inPeriod(m.date_mouvement)
           && (!fProduit || (m.produit || '').toLowerCase().includes(fProduit.toLowerCase())))
         const totVal = jm.reduce((s, m) => s + (m.valeur != null ? N(m.valeur) * (m.type === 'sortie' ? -1 : 1) : 0), 0)
-        const valeurCat = valeur.find(v => v.categorie === catTab)
         const recent = mvtsCat.slice(0, 15)
         const SectionLabel = ({ children }) => (
           <div style={{ font: 'var(--fw-semibold) 13px/1.25 var(--font-ui)', color: 'var(--text-muted)', marginBottom: 'var(--sp-3)' }}>{children}</div>
@@ -607,43 +662,6 @@ export default function Stock() {
                 </>) : <p style={{ font: '400 14px/1.25 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>{catTab !== 'superette' ? 'Aucun comptage encore.' : 'Aucun mouvement encore.'}</p>}
               </div>
 
-              {catTab === 'superette' && isAdmin && (
-                <div>
-                  <SectionLabel>Valorisation</SectionLabel>
-                  <Kpi label="Valeur stock supérette" value={fcfa(N(valeurCat?.valeur))} />
-                </div>
-              )}
-
-              {catTab === 'superette' && isAdmin && (() => {
-                const refAujourdhui = `saisie-vendeuse-${today()}`
-                const saisieJour = mvtsCat.filter(m => m.ref === refAujourdhui)
-                const vendu = saisieJour.filter(m => m.source === 'vente')
-                const recu = saisieJour.filter(m => m.source === 'achat')
-                const perime = saisieJour.filter(m => m.source === 'perte')
-                return (
-                  <div>
-                    <SectionLabel>Saisie vendeuse du jour</SectionLabel>
-                    {saisieJour.length ? (<>
-                      <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', marginBottom: 'var(--sp-3)' }}>
-                        <Tag>{vendu.length} vendu{vendu.length > 1 ? 's' : ''}</Tag>
-                        <Tag>{recu.length} reçu{recu.length > 1 ? 's' : ''}</Tag>
-                        <Tag>{perime.length} périmé{perime.length > 1 ? 's' : ''}</Tag>
-                      </div>
-                      <DataTable columns={journalColumns} rows={saisieJour} />
-                    </>) : <PanelEmpty icon="calendar-days" label="Rien saisi par la vendeuse aujourd'hui pour l'instant." />}
-                  </div>
-                )
-              })()}
-
-              {catTab === 'lubrifiant' && ecartRows.length > 0 && (
-                <div>
-                  <SectionLabel>Théorique vs déclaré</SectionLabel>
-                  <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
-                    Théorique = dernier stock déclaré + mouvements enregistrés depuis. Si l'écart n'est pas nul, cherche la cause (casse, perte…) avant de recourir à une correction d'inventaire.
-                  </p>
-                  <DataTable columns={ecartColumns} rows={ecartRows.map((r, i) => ({ ...r, id: i }))} />
-                </div>
-              )}
               </>) : isAdmin ? (() => {
                 // Historique unifié : avant, 3 tableaux séparés (Journal des mouvements, Sorties
                 // déduites, Historique quotidien) qui se recoupaient — signalé par l'utilisateur
