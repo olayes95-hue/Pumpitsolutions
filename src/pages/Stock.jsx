@@ -126,7 +126,71 @@ export default function Stock() {
   const [detailVenteValues, setDetailVenteValues] = useState({})
   const [detailVenteSearch, setDetailVenteSearch] = useState('')
   const [detailVenteBusy, setDetailVenteBusy] = useState(false)
-  function ouvrirDetailVente(date) { setDetailVenteDate(date); setDetailVenteValues({}); setDetailVenteSearch(''); setErr('') }
+
+  // Caisse supérette — demande explicite de l'utilisateur ("je veux que ça agisse comme une
+  // véritable caisse") : panier multi-produits avec total en direct + rendu de monnaie, intégré
+  // dans Stock (pas un écran séparé). Chaque vente validée crée ses propres mouvements de stock
+  // itemisés, avec un ref unique par transaction (jamais "saisie-vendeuse-${date}") pour ne
+  // jamais être effacée par le delete-par-ref de Submit.jsx > saveVendeuse() sur la même date.
+  const [caisseOpen, setCaisseOpen] = useState(false)
+  const [caisseSearch, setCaisseSearch] = useState('')
+  const [caissePanier, setCaissePanier] = useState([])   // [{nom, prix_vente, prix_achat, qte}]
+  const [caisseRecu, setCaisseRecu] = useState('')
+  const [caisseBusy, setCaisseBusy] = useState(false)
+  function ouvrirCaisse() { setCaisseOpen(true); setAction(null); setInventaireOpen(false); setCaisseSearch(''); setCaissePanier([]); setCaisseRecu(''); setCaisseNouveau(null); setErr('') }
+  function ajouterAuPanier(p) {
+    setCaissePanier(panier => {
+      const i = panier.findIndex(l => l.nom === p.nom)
+      if (i >= 0) return panier.map((l, j) => j === i ? { ...l, qte: l.qte + 1 } : l)
+      return [...panier, { nom: p.nom, prix_vente: N(p.prix_vente), prix_achat: N(p.prix_achat), qte: 1 }]
+    })
+  }
+  function majQtePanier(nom, qte) { setCaissePanier(panier => qte > 0 ? panier.map(l => l.nom === nom ? { ...l, qte } : l) : panier.filter(l => l.nom !== nom)) }
+  const caisseTotal = caissePanier.reduce((s, l) => s + l.prix_vente * l.qte, 0)
+  const caisseMonnaie = caisseRecu !== '' ? N(caisseRecu) - caisseTotal : null
+  const [caisseNouveau, setCaisseNouveau] = useState(null)   // null | {nom, prix_achat, prix_vente} — créer un produit absent du catalogue, directement depuis la caisse
+  const [caisseNouveauBusy, setCaisseNouveauBusy] = useState(false)
+  async function creerProduitCaisse() {
+    const nom = (caisseNouveau.nom || '').trim()
+    if (!nom) { setErr('Donnez un nom à l\'article.'); return }
+    setCaisseNouveauBusy(true); setErr('')
+    const payload = {
+      categorie: 'superette', nom, unite: 'unité',
+      prix_achat: numFR(caisseNouveau.prix_achat), prix_vente: numFR(caisseNouveau.prix_vente),
+      station_id: stationId, created_by: session.user.id, ordre: 100,
+      statut: peutEditerProduits ? 'valide' : 'en_attente', actif: true,
+    }
+    let { data, error } = await supabase.from('products').insert(payload).select().single()
+    if (error && /duplicate|unique/i.test(error.message)) {
+      const ex = await supabase.from('products').select('*').eq('categorie', 'superette').eq('nom', nom).maybeSingle()
+      data = ex.data
+    } else if (error) { setCaisseNouveauBusy(false); setErr(error.message); return }
+    if (!data) { setCaisseNouveauBusy(false); setErr('Article introuvable après création.'); return }
+    setProducts(p => [...p.filter(x => x.id !== data.id), data])
+    ajouterAuPanier(data)
+    setCaisseNouveau(null); setCaisseNouveauBusy(false); setCaisseSearch('')
+  }
+  async function validerCaisse() {
+    if (!caissePanier.length) { setErr('Le panier est vide.'); return }
+    setCaisseBusy(true); setErr('')
+    const ref = `caisse-${today()}-${Date.now()}`
+    const rows = caissePanier.map(l => ({
+      station_id: stationId, categorie: 'superette', type: 'sortie', source: 'vente',
+      produit: l.nom, quantite: l.qte, valeur: l.prix_achat * l.qte,
+      note: 'Vente caisse', ref, date_mouvement: today(), created_by: session.user.id,
+    }))
+    const { error } = await supabase.from('stock_movements').insert(rows)
+    setCaisseBusy(false)
+    if (error) { setErr(error.message); return }
+    flash(`Vente enregistrée — ${fcfa(caisseTotal)}`)
+    setCaissePanier([]); setCaisseRecu('')
+    load()
+  }
+  function ouvrirDetailVente(date) {
+    setDetailVenteDate(date); setDetailVenteValues({}); setDetailVenteSearch(''); setErr('')
+    // Bug signalé : le panneau s'ouvre en bas de page, invisible sans défiler manuellement.
+    setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 50)
+  }
   async function enregistrerDetailVente() {
     const lignes = Object.entries(detailVenteValues).filter(([, v]) => v !== '' && N(v) > 0)
     if (!lignes.length) { setErr('Indiquez au moins un produit vendu.'); return }
@@ -147,7 +211,7 @@ export default function Stock() {
   const [voirCommeVendeuse, setVoirCommeVendeuse] = useState(false)   // admin : bascule pour voir l'écran exact de la vendeuse sur Supérette
   useEffect(() => { setJournalPage(1); setStockPage(1); setStockSearch(''); setMetricOuvert(null); setVoirCommeVendeuse(false) }, [catTab])
 
-  function openAction(action, overrides) { setNm({ ...blank(action), ...overrides }); setAction(action); setErr('') }
+  function openAction(action, overrides) { setNm({ ...blank(action), ...overrides }); setAction(action); setCaisseOpen(false); setErr('') }
   function blank(action) {
     // La catégorie se choisit en premier, en haut de page — toute action lancée depuis cette
     // page porte donc sur catTab, plus de second choix redondant dans le formulaire. "J'ai reçu
@@ -222,7 +286,7 @@ export default function Stock() {
   function theoriqueDe(cat, produit) { return N((theorique.find(t => t.categorie === cat && t.produit === produit) || {}).stock_theorique) }
   function startInventaire() {
     setInventaireCat(isVendeuse ? 'superette' : catTab)
-    setInventaireSearch(''); setInventaireValues({}); setInventaireNouveau(null); setCompleterProduit(null); setErr(''); setInventaireOpen(true)
+    setInventaireSearch(''); setInventaireValues({}); setInventaireNouveau(null); setCompleterProduit(null); setCaisseOpen(false); setErr(''); setInventaireOpen(true)
   }
   async function enregistrerInventaire() {
     const entries = Object.entries(inventaireValues).filter(([, v]) => v !== '' && v != null)
@@ -512,8 +576,11 @@ export default function Stock() {
         actions={isAdmin && catTab === 'superette' && !voirCommeVendeuse && (
           <Button size="sm" onClick={() => setVoirCommeVendeuse(true)}>Voir comme la vendeuse</Button>
         )}>
-        {!action && !inventaireOpen ? (
+        {!action && !inventaireOpen && !caisseOpen ? (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-4)' }}>
+            {/* Caisse en premier pour la supérette : c'est l'action la plus fréquente (chaque
+                vente), demande explicite de l'utilisateur. */}
+            {(isVendeuse || catTab === 'superette') && <ActionTile icon="shopping-cart" title="Caisse" desc="Vendre un ou plusieurs produits — total et monnaie calculés automatiquement" onClick={ouvrirCaisse} />}
             {/* Supérette seulement — gaz/lubrifiant passent toujours par Commandes (précisé par
                 l'utilisateur), jamais par une livraison déclarée ici. */}
             {(isVendeuse || catTab === 'superette') && <ActionTile icon="download" title="J'ai reçu une livraison" desc="Réapprovisionnement supérette — gaz/lubrifiant se gèrent dans Commandes" onClick={() => openAction('entree')} />}
@@ -522,7 +589,68 @@ export default function Stock() {
             <ActionTile icon="clipboard-check" title="Faire un inventaire complet" desc="Saisir le comptage de plusieurs articles en une fois" onClick={startInventaire} />
             {isAdmin && <ActionTile icon="shield-alert" title="Correction d'inventaire" desc="Dernier recours — écart inexpliqué, motif obligatoire" onClick={() => openAction('correction')} />}
           </div>
-        ) : inventaireOpen ? (() => {
+        ) : caisseOpen ? (() => {
+          const supProducts = products.filter(p => p.categorie === 'superette' && (!caisseSearch || p.nom.toLowerCase().includes(caisseSearch.toLowerCase())))
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+              <div style={{ display: 'flex', gap: 'var(--sp-5)', flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                <div style={{ flex: '2 1 320px', minWidth: 0 }}>
+                  <Input size="sm" value={caisseSearch} onChange={e => setCaisseSearch(e.target.value)} placeholder="Rechercher un produit…" style={{ marginBottom: 'var(--sp-3)' }} />
+                  {caisseNouveau ? (
+                    <div style={{ padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)', border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+                      <AlertBanner tone={peutEditerProduits ? 'ok' : 'warn'} title="Nouvel article">
+                        {peutEditerProduits ? 'Disponible immédiatement au catalogue.' : "Partira en attente de validation par le directeur, mais ajouté au panier tout de suite."}
+                      </AlertBanner>
+                      <Field label="Nom"><Input value={caisseNouveau.nom} onChange={e => setCaisseNouveau(n => ({ ...n, nom: e.target.value }))} /></Field>
+                      <div style={{ display: 'flex', gap: 'var(--sp-3)' }}>
+                        <Field label="Prix d'achat" style={{ flex: 1 }}><Input type="text" inputMode="decimal" numeric value={caisseNouveau.prix_achat} onChange={e => setCaisseNouveau(n => ({ ...n, prix_achat: e.target.value }))} /></Field>
+                        <Field label="Prix de vente" style={{ flex: 1 }}><Input type="text" inputMode="decimal" numeric value={caisseNouveau.prix_vente} onChange={e => setCaisseNouveau(n => ({ ...n, prix_vente: e.target.value }))} /></Field>
+                      </div>
+                      <div style={{ display: 'flex', gap: 'var(--sp-3)' }}>
+                        <Button tone="primary" size="sm" disabled={caisseNouveauBusy} onClick={creerProduitCaisse}>{caisseNouveauBusy ? 'Création…' : 'Créer et ajouter au panier'}</Button>
+                        <Button size="sm" onClick={() => setCaisseNouveau(null)}>Annuler</Button>
+                      </div>
+                    </div>
+                  ) : (<>
+                    <div style={{ maxHeight: 420, overflowY: 'auto', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)' }}>
+                      {supProducts.length ? supProducts.map(p => (
+                        <div key={p.nom} onClick={() => ajouterAuPanier(p)} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-3)', padding: 'var(--sp-3) var(--sp-4)', borderBottom: '1px solid var(--border-hairline)', cursor: 'pointer' }}>
+                          <span style={{ font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{p.nom}</span>
+                          <span style={{ font: '600 14px/1.3 var(--font-ui)', color: 'var(--text-muted)' }}>{p.prix_vente != null ? fcfa(p.prix_vente) : '—'}</span>
+                        </div>
+                      )) : <PanelEmpty icon="search" label="Aucun produit ne correspond" />}
+                    </div>
+                    <Button size="sm" style={{ marginTop: 'var(--sp-3)' }} onClick={() => setCaisseNouveau({ nom: caisseSearch.trim(), prix_achat: '', prix_vente: '' })}>+ Produit absent de la liste</Button>
+                  </>)}
+                </div>
+                <div style={{ flex: '1 1 260px', minWidth: 260, display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)' }}>
+                  <div style={{ font: 'var(--fw-semibold) 14px/1.3 var(--font-ui)', color: 'var(--text-primary)' }}>Panier</div>
+                  {caissePanier.length ? caissePanier.map(l => (
+                    <div key={l.nom} style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
+                      <span style={{ flex: '1 1 auto', font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{l.nom}</span>
+                      <Input size="sm" type="text" inputMode="numeric" numeric value={String(l.qte)} onChange={e => majQtePanier(l.nom, N(e.target.value))} style={{ width: 56 }} />
+                      <span style={{ font: '600 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', minWidth: 70, textAlign: 'right' }}>{fcfa(l.prix_vente * l.qte)}</span>
+                      <Button size="sm" tone="danger" onClick={() => majQtePanier(l.nom, 0)}>✕</Button>
+                    </div>
+                  )) : <p style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>Cliquez sur un produit à gauche pour l'ajouter.</p>}
+                  <div style={{ borderTop: '1px solid var(--border-default)', paddingTop: 'var(--sp-3)', display: 'flex', justifyContent: 'space-between', font: 'var(--fw-bold) 18px/1.2 var(--font-display)', color: 'var(--text-primary)' }}>
+                    <span>Total</span><span>{fcfa(caisseTotal)}</span>
+                  </div>
+                  <Field label="Montant reçu du client">
+                    <Input type="text" inputMode="decimal" numeric value={caisseRecu} onChange={e => setCaisseRecu(e.target.value)} />
+                  </Field>
+                  {caisseMonnaie != null && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', font: 'var(--fw-semibold) 15px/1.2 var(--font-ui)', color: caisseMonnaie < 0 ? 'var(--state-alarm)' : 'var(--text-primary)' }}>
+                      <span>{caisseMonnaie < 0 ? 'Manque' : 'Monnaie à rendre'}</span><span>{fcfa(Math.abs(caisseMonnaie))}</span>
+                    </div>
+                  )}
+                  <Button tone="primary" disabled={caisseBusy || !caissePanier.length} onClick={validerCaisse}>{caisseBusy ? 'Enregistrement…' : `Valider la vente (${fcfa(caisseTotal)})`}</Button>
+                  <Button onClick={() => setCaisseOpen(false)}>Annuler</Button>
+                </div>
+              </div>
+            </div>
+          )
+        })() : inventaireOpen ? (() => {
           const catProducts = products.filter(p => p.categorie === inventaireCat)
           const filtered = inventaireSearch.trim()
             ? catProducts.filter(p => p.nom.toLowerCase().includes(inventaireSearch.trim().toLowerCase()))
@@ -852,7 +980,7 @@ export default function Stock() {
             <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)' }}>
               {sup.length ? sup.map(p => (
                 <div key={p.nom} style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', padding: 'var(--sp-3) var(--sp-4)', borderBottom: '1px solid var(--border-hairline)' }}>
-                  <span style={{ flex: '1 1 auto', font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{p.nom}</span>
+                  <span style={{ flex: '1 1 auto', font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{p.nom}{p.prix_vente != null && <span style={{ color: 'var(--text-muted)' }}> · {fcfa(p.prix_vente)}</span>}</span>
                   <Input size="sm" type="text" inputMode="decimal" numeric value={detailVenteValues[p.nom] ?? ''} onChange={e => setDetailVenteValues(v => ({ ...v, [p.nom]: e.target.value }))} placeholder="qté vendue" style={{ width: 100 }} />
                 </div>
               )) : <PanelEmpty icon="search" label="Aucun produit ne correspond" />}
