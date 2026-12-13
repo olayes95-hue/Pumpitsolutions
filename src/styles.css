@@ -30,13 +30,28 @@ summary{cursor:pointer}
 /* ---------- coque de l'application ---------- */
 .pi-app{display:flex;min-height:100dvh;background:var(--bg-canvas)}
 .pi-side{width:var(--sidebar-w);flex:0 0 auto;position:sticky;top:0;height:100dvh;display:flex;flex-direction:column;
-  background:var(--nuit);color:var(--sauge-claire);padding:var(--sp-6) var(--sp-4) var(--sp-4)}
-.pi-side-logo{display:block;height:34px;width:auto;margin:0 var(--sp-3) var(--sp-6)}
+  background:var(--nuit);color:var(--sauge-claire);padding:var(--sp-6) var(--sp-4) var(--sp-4);transition:width var(--t-control)}
+.pi-side-head{display:flex;align-items:center;gap:var(--sp-3);margin-bottom:var(--sp-6)}
+.pi-side-logo{display:block;height:34px;width:auto;margin:0 var(--sp-3) 0 0;flex:1;min-width:0}
+.pi-side-toggle{width:28px;height:28px;border-radius:var(--radius-full);border:0;background:transparent;color:var(--sauge-claire);cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;transition:var(--t-control)}
+.pi-side-toggle:hover{background:rgba(255,255,255,.1);color:#FFFFFF}
 .pi-side-scroll{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--nuit-2) transparent}
-.pi-side-group{font:var(--fw-semibold) 12px/1 var(--font-ui);color:var(--sauge);padding:var(--sp-5) var(--sp-4) var(--sp-2)}
+.pi-side-group{font:var(--fw-semibold) 12px/1 var(--font-ui);color:var(--sauge);padding:var(--sp-5) var(--sp-4) var(--sp-2);white-space:nowrap;overflow:hidden}
 .pi-side-group:first-child{padding-top:var(--sp-2)}
 .pi-side a{display:flex;align-items:center;gap:var(--sp-4);min-height:40px;padding:0 var(--sp-4);border-radius:var(--radius-full);
-  color:var(--sauge-claire);font:var(--fw-medium) 15px/1.2 var(--font-ui);text-decoration:none;transition:var(--t-control)}
+  color:var(--sauge-claire);font:var(--fw-medium) 15px/1.2 var(--font-ui);text-decoration:none;transition:var(--t-control);white-space:nowrap;overflow:hidden}
+/* Replié : rail d'icônes seules (PC uniquement — .pi-side est déjà display:none en dessous de
+   900px, le repli n'a donc aucun effet sur mobile). Logo et textes masqués, pas réduits en
+   taille (un logo texte illisible à 68px serait pire que l'avoir caché) ; title= sur chaque
+   lien pour garder le libellé accessible via l'info-bulle native du navigateur. */
+.pi-side.collapsed{width:68px;padding-left:var(--sp-3);padding-right:var(--sp-3)}
+.pi-side.collapsed .pi-side-logo,.pi-side.collapsed .pi-side-group,.pi-side.collapsed .pi-side-label{display:none}
+.pi-side.collapsed .pi-side-head{justify-content:center;margin-bottom:var(--sp-4)}
+.pi-side.collapsed a{justify-content:center;padding:0;gap:0}
+.pi-side.collapsed a .pi-count{position:absolute;margin-left:0;top:2px;right:2px;min-width:16px;height:16px;font-size:10px;padding:0 4px}
+.pi-side.collapsed a{position:relative}
+.pi-side.collapsed .pi-side-user{flex-direction:column;gap:var(--sp-2);padding:var(--sp-3)}
 .pi-side a:hover{background:var(--nuit-2);color:#FFFFFF;text-decoration:none}
 .pi-side a.active{background:var(--vert-pump);color:var(--nuit);font-weight:var(--fw-semibold)}
 .pi-side a .pi-count{margin-left:auto;min-width:22px;height:22px;padding:0 7px;border-radius:var(--radius-full);display:inline-flex;align-items:center;

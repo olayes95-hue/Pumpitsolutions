@@ -148,6 +148,11 @@ function Shell({ children }) {
   const page = space?.items.find(i => pathname.startsWith(i.to)) || space?.items[0]
   const initial = (profile?.full_name || '?').slice(0, 1).toUpperCase()
   const logout = () => signOut().then(() => nav('/'))
+  // Repliable sur PC (barre latérale fixe trop large signalé encombrant) — mémorisé par
+  // localStorage, pas par profil : une préférence d'affichage de cet écran-là, pas une donnée
+  // de compte. Sans effet sur mobile (.pi-side y est déjà display:none, voir styles.css).
+  const [sideCollapsed, setSideCollapsed] = useState(() => { try { return localStorage.getItem('pi-side-collapsed') === '1' } catch { return false } })
+  const toggleSide = () => setSideCollapsed(v => { try { localStorage.setItem('pi-side-collapsed', v ? '0' : '1') } catch {} ; return !v })
 
   // Sur téléphone, la rangée de sous-pages défile : on amène la page courante à l'écran.
   useEffect(() => {
@@ -168,14 +173,19 @@ function Shell({ children }) {
   return (
     <Viewport>
       <div className="pi-app">
-        <aside className="pi-side" aria-label="Navigation principale">
-          <Logo variant="inverse" className="pi-side-logo" />
+        <aside className={'pi-side' + (sideCollapsed ? ' collapsed' : '')} aria-label="Navigation principale">
+          <div className="pi-side-head">
+            <Logo variant="inverse" className="pi-side-logo" />
+            <button type="button" className="pi-side-toggle" title={sideCollapsed ? 'Déplier le menu' : 'Replier le menu'} aria-label={sideCollapsed ? 'Déplier le menu' : 'Replier le menu'} onClick={toggleSide}>
+              <Icon name="chevrons-left" size={16} style={{ transform: sideCollapsed ? 'rotate(180deg)' : 'none' }} />
+            </button>
+          </div>
           <nav className="pi-side-scroll">
             {spaces.map(s => (
               <div key={s.key}>
                 <div className="pi-side-group">{s.label}</div>
                 {s.items.map(it => (
-                  <NavLink key={it.to} to={it.to}><Icon name={it.icon} size={18} />{it.label}
+                  <NavLink key={it.to} to={it.to} title={sideCollapsed ? it.label : undefined}><Icon name={it.icon} size={18} /><span className="pi-side-label">{it.label}</span>
                     {it.to === '/assistance' && reponses > 0 && <span className="pi-count">{reponses}</span>}
                   </NavLink>
                 ))}
@@ -184,13 +194,13 @@ function Shell({ children }) {
             {isAgent && (
               <div>
                 <div className="pi-side-group">Plateforme</div>
-                <Link to="/admin"><Icon name="activity" size={18} />Back-office</Link>
+                <Link to="/admin" title={sideCollapsed ? 'Back-office' : undefined}><Icon name="activity" size={18} /><span className="pi-side-label">Back-office</span></Link>
               </div>
             )}
           </nav>
           <div className="pi-side-user">
             <span className="pi-avatar" aria-hidden="true">{initial}</span>
-            <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="pi-side-label" style={{ minWidth: 0, flex: 1 }}>
               <div className="n">{profile?.full_name || 'Mon compte'}</div>
               <div className="r">{[roleLabel, organisation?.nom].filter(Boolean).join(' · ')}</div>
             </div>
