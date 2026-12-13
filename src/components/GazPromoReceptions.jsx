@@ -30,12 +30,11 @@ const receptionResume = (r) => (r.lignes || []).map(l => `${tailleLabel(l.taille
 // plusieurs lignes), mais une seule NCE (montant à retourner + échéance) couvre toute la
 // livraison. L'échéance et le montant sont saisis à la main (pas de règle automatique, ça vient
 // du bon fournisseur). Marquer "réglée" reste réservé à manage_finance/admin (RLS).
-export default function GazPromoReceptions() {
+export default function GazPromoReceptions({ showForm, onCloseForm }) {
   const { can, isAdmin, session } = useAuth()
   const { stationId } = useStation()
   const peutRegler = isAdmin || can('manage_finance')
   const [receptions, setReceptions] = useState([])
-  const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState(blankForm())
   const [lignes, setLignes] = useState([blankLigne()])
   const [photoBusy, setPhotoBusy] = useState(false)
@@ -83,7 +82,7 @@ export default function GazPromoReceptions() {
     })
     setBusy(false)
     if (error) { fail(error); return }
-    setForm(blankForm()); setLignes([blankLigne()]); setShowForm(false); flash('Réception déclarée'); load()
+    setForm(blankForm()); setLignes([blankLigne()]); onCloseForm(); flash('Réception déclarée'); load()
   }
 
   async function marquerReglee(r) {
@@ -110,14 +109,8 @@ export default function GazPromoReceptions() {
       {msg && <AlertBanner tone="ok" title="Succès">{msg}</AlertBanner>}
       {err && <AlertBanner tone="alarm" title="Erreur">{err}</AlertBanner>}
 
-      <div>
-        <Button tone={showForm ? 'dark' : 'primary'} icon="plus" onClick={() => setShowForm(v => !v)}>
-          {showForm ? 'Annuler' : 'Réception gaz promo (dépôt-vente)'}
-        </Button>
-      </div>
-
       {showForm && (
-        <Panel title="Déclarer une réception de gaz promo (dépôt-vente)">
+        <Panel title="Déclarer une réception de gaz promo (dépôt-vente)" actions={<Button size="sm" onClick={onCloseForm}>Fermer</Button>}>
           <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
             Une même livraison peut contenir plusieurs types de bouteilles — ajoutez une ligne par type. Une partie de la valeur doit retourner au fournisseur par note de crédit (NCE), à l'échéance indiquée sur son bon.
           </p>
@@ -170,9 +163,7 @@ export default function GazPromoReceptions() {
         </AlertBanner>
       )}
 
-      <Panel title="Réceptions de gaz promo" meta={`${receptions.length}`} flush>
-        {receptions.length ? <DataTable columns={columns} rows={receptions} /> : <PanelEmpty icon="package" label="Aucune réception déclarée" />}
-      </Panel>
+      {receptions.length ? <DataTable columns={columns} rows={receptions} /> : <PanelEmpty icon="package" label="Aucune réception déclarée" />}
     </div>
   )
 }

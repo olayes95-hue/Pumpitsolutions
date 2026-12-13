@@ -77,7 +77,8 @@ export default function Orders() {
   const [page, setPage] = useState(1); const [pageSize, setPageSize] = useState(25)
   const [allReceptions, setAllReceptions] = useState([])   // toutes les réceptions carburant, toutes commandes confondues — voir "Réceptions carburant récentes"
   const [recProduit, setRecProduit] = useState('essence')
-  const [mainTab, setMainTab] = useState('historique')   // onglet actif : historique des commandes / réceptions récentes
+  const [mainTab, setMainTab] = useState('historique')   // onglet actif : historique des commandes / réceptions récentes / gaz promo
+  const [showGazPromoForm, setShowGazPromoForm] = useState(false)
   const [priceRequests, setPriceRequests] = useState([])   // product_price_requests en attente (cette station)
   const [priceReqOpenFor, setPriceReqOpenFor] = useState(null)   // product_id dont le mini-formulaire de demande est ouvert
   const [priceReqValue, setPriceReqValue] = useState({ prix: '', motif: '' })
@@ -553,13 +554,20 @@ export default function Orders() {
         </div>
       )}
 
-      {/* Gaz promo (dépôt-vente) : mécanique distincte (NCE fournisseur, pas une commande
-          classique) mais reste une réception, donc regroupée ici plutôt que dans Stock —
-          demande explicite de l'utilisateur. */}
-      {has('gaz_promo') && <GazPromoReceptions />}
-
-      {can('manage_orders') && !showPropose && (
-        <Button tone="primary" onClick={() => setShowPropose(true)} style={{ alignSelf: 'flex-start' }}>+ Proposer une nouvelle commande</Button>
+      {/* Proposer une commande + déclarer une réception gaz promo (dépôt-vente, mécanique
+          distincte : NCE fournisseur, pas une commande classique) sur la même ligne, la
+          commande en premier — demande explicite de l'utilisateur. Le tableau des réceptions
+          gaz promo vit dans son propre onglet ci-dessous, plus bas sur cette page. */}
+      {(can('manage_orders') || has('gaz_promo')) && (
+        <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+          {can('manage_orders') && !showPropose && (
+            <Button tone="primary" onClick={() => setShowPropose(true)}>+ Proposer une nouvelle commande</Button>
+          )}
+          {has('gaz_promo') && !showGazPromoForm && (
+            <Button tone={mainTab === 'gazpromo' ? 'primary' : 'dark'} icon="plus"
+              onClick={() => { setMainTab('gazpromo'); setShowGazPromoForm(true) }}>Réception gaz promo (dépôt-vente)</Button>
+          )}
+        </div>
       )}
 
       {can('manage_orders') && showPropose && (
@@ -760,7 +768,8 @@ export default function Orders() {
         <Tabs items={[
           { value: 'historique', label: 'Historique des commandes' },
           ...(!isPompiste ? [{ value: 'receptions', label: 'Réceptions récentes' }] : []),
-        ]} value={mainTab === 'receptions' && isPompiste ? 'historique' : mainTab} onChange={setMainTab} />
+          ...(has('gaz_promo') ? [{ value: 'gazpromo', label: 'Gaz promo' }] : []),
+        ]} value={(mainTab === 'receptions' && isPompiste) || (mainTab === 'gazpromo' && !has('gaz_promo')) ? 'historique' : mainTab} onChange={setMainTab} />
 
         {mainTab === 'historique' && (<>
           <div style={{ padding: 'var(--gutter-panel)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
@@ -816,6 +825,12 @@ export default function Orders() {
             </div>
           </>)
         })()}
+
+        {mainTab === 'gazpromo' && has('gaz_promo') && (
+          <div style={{ padding: 'var(--gutter-panel)' }}>
+            <GazPromoReceptions showForm={showGazPromoForm} onCloseForm={() => setShowGazPromoForm(false)} />
+          </div>
+        )}
       </Panel>
 
       {/* ===== PANNEAU DE DÉTAIL — délai/paiement/avancement/note + actions contextuelles ===== */}
