@@ -85,6 +85,7 @@ export default function Stock() {
   const [fMonths, setFMonths] = useState([today().slice(5, 7)])
   const [fProduit, setFProduit] = useState('')
   const [catTab, setCatTab] = useState('gaz')   // onglet de catégorie actif (Gaz / Lubrifiant / Supérette) — regroupe toutes les infos de cette catégorie
+  const [catView, setCatView] = useState('stock')   // 'stock' (état actuel, en cartes) | 'historique' (chronologie) — deux vues séparées plutôt que tout empiler
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [journalPage, setJournalPage] = useState(1)   // pagine aussi l'historique unifié (journal + sorties déduites + déclarations)
@@ -110,7 +111,14 @@ export default function Stock() {
 
   function openAction(action, overrides) { setNm({ ...blank(action), ...overrides }); setAction(action); setErr('') }
   function blank(action) {
-    const base = { categorie: isVendeuse ? 'superette' : (activite('gaz') ? 'gaz' : activite('lubrifiant') ? 'lubrifiant' : 'superette'), produit: '', quantite: '', qteCartons: '', qteUnites: '', valeur: '', note: '', date_mouvement: today() }
+    // "J'ai reçu une livraison" ne concerne QUE la supérette — gaz et lubrifiant passent
+    // toujours par Commandes (réceptionner_commande écrit déjà dans stock_movements à la
+    // réception) : une entrée manuelle ici pour ces deux-là ferait doublon avec une vraie
+    // réception, ou pire, un double comptage. Précisé par l'utilisateur, jamais utilisé en
+    // pratique pour gaz/lubrifiant — la catégorie par défaut, et les seules proposées, ne
+    // sont donc plus que supérette pour cette action précise (voir aussi le Select plus bas).
+    const categorie = action === 'entree' ? 'superette' : (isVendeuse ? 'superette' : (activite('gaz') ? 'gaz' : activite('lubrifiant') ? 'lubrifiant' : 'superette'))
+    const base = { categorie, produit: '', quantite: '', qteCartons: '', qteUnites: '', valeur: '', note: '', date_mouvement: today() }
     if (action === 'sortie') return { ...base, type: 'sortie', source: 'casse' }
     if (action === 'ajustement') return { ...base, type: 'ajustement', source: 'inventaire' }
     if (action === 'correction') return { ...base, type: 'ajustement', source: 'correction_inventaire' }
@@ -314,24 +322,6 @@ export default function Stock() {
   ]
 
 
-  const productColumns = (cat) => [
-    { key: 'produit', header: 'Produit' },
-    { key: 'stock', header: 'Reste', numeric: true, align: 'right', render: s => {
-      const pr = products.find(p => p.categorie === cat && p.nom === s.produit)
-      const low = pr && N(s.stock) < N(pr.seuil)
-      const trend = latestTrendByProduct[cat + '|' + s.produit]
-      return <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
-          <span style={{ fontWeight: 600 }}>{N(s.stock)}</span>{low && <Badge tone="alarm">Bas</Badge>}
-        </span>
-        {!!trend && <span style={{ font: '400 12px/1.25 var(--font-data)', color: trend < 0 ? 'var(--state-alarm)' : 'var(--state-ok)' }}>
-          {trend < 0 ? '↓' : '↑'}{Math.abs(trend)} depuis hier
-        </span>}
-      </div>
-    } },
-    { key: 'seuil', header: 'Seuil', numeric: true, align: 'right', muted: true, render: s => { const pr = products.find(p => p.categorie === cat && p.nom === s.produit); return pr ? N(pr.seuil) : '—' } },
-  ]
-
   const journalColumns = [
     { key: 'date_mouvement', header: 'Date', render: m => frDate(m.date_mouvement) },
     { key: 'produit', header: 'Produit', render: m => m.produit || '—' },
@@ -377,7 +367,9 @@ export default function Stock() {
       <Panel title={isVendeuse ? 'Supérette' : 'Que voulez-vous faire ?'}>
         {!action && !inventaireOpen ? (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-4)' }}>
-            <ActionTile icon="download" title="J'ai reçu une livraison" desc="Ajouter au stock ce qui vient d'arriver" onClick={() => openAction('entree')} />
+            {/* Supérette seulement — gaz/lubrifiant passent toujours par Commandes (précisé par
+                l'utilisateur), jamais par une livraison déclarée ici. */}
+            {cats.some(([v]) => v === 'superette') && <ActionTile icon="download" title="J'ai reçu une livraison" desc="Réapprovisionnement supérette — gaz/lubrifiant se gèrent dans Commandes" onClick={() => openAction('entree')} />}
             <ActionTile icon="rotate-ccw" title="Autre mouvement" desc="Casse, perte, consommation interne, retour…" onClick={() => openAction('sortie')} />
             <ActionTile icon="wrench" title="Corriger après inventaire" desc="Ajuster si le compte réel diffère, article par article" onClick={() => openAction('ajustement')} />
             <ActionTile icon="clipboard-check" title="Faire un inventaire complet" desc="Saisir le comptage de plusieurs articles en une fois" onClick={startInventaire} />
@@ -484,7 +476,8 @@ export default function Stock() {
             </AlertBanner>
             {!isVendeuse && (
               <Field label="Type de produit">
-                <Select value={nm.categorie} onChange={e => setNm({ ...nm, categorie: e.target.value, produit: '', quantite: '', qteCartons: '', qteUnites: '' })} options={cats.map(([v, l]) => ({ value: v, label: l }))} style={{ width: '100%' }} />
+                <Select value={nm.categorie} onChange={e => setNm({ ...nm, categorie: e.target.value, produit: '', quantite: '', qteCartons: '', qteUnites: '' })}
+                  options={(action === 'entree' ? cats.filter(([v]) => v === 'superette') : cats).map(([v, l]) => ({ value: v, label: l }))} style={{ width: '100%' }} />
               </Field>
             )}
             {action === 'sortie' && (
@@ -597,28 +590,51 @@ export default function Stock() {
           <div style={{ font: 'var(--fw-semibold) 13px/1.25 var(--font-ui)', color: 'var(--text-muted)', marginBottom: 'var(--sp-3)' }}>{children}</div>
         )
 
+        const CAT_VIEWS = [{ value: 'stock', label: 'Stock actuel' }, { value: 'historique', label: 'Historique' }]
+        const all = (stockByCat[catTab] || []).map(s => ({ ...s, id: s.produit }))
+        const cardRows = all.filter(s => !stockSearch || (s.produit || '').toLowerCase().includes(stockSearch.toLowerCase()))
+
         return (
-          <Panel title={`${catLabel} — toutes les infos`} flush>
+          <Panel title={catLabel} flush>
             <Tabs items={cats.map(([value, label]) => ({ value, label }))} value={catTab} onChange={setCatTab} />
+            <div style={{ padding: 'var(--gutter-panel)', paddingBottom: 0 }}>
+              <Tabs items={CAT_VIEWS} value={catView} onChange={setCatView} />
+            </div>
             <div style={{ padding: 'var(--gutter-panel)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-6)' }}>
 
+              {catView === 'stock' ? (<>
               <div>
-                <SectionLabel>Stock restant</SectionLabel>
                 <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
                   {catTab !== 'superette'
                     ? <>Ce qu'il reste, d'après le <b>dernier comptage déclaré dans la Saisie du jour</b>. Ici, vous n'ajoutez que les <b>entrées</b> (livraisons) — les sorties/ventes sont calculées toutes seules.</>
                     : <>Ce qu'il reste, calculé depuis les livraisons, sorties et corrections enregistrées ici — pas de déclaration quotidienne à faire, contrairement au gaz et au lubrifiant.</>}
                 </p>
-                {(stockByCat[catTab] || []).length ? (() => {
-                  const all = (stockByCat[catTab] || []).map(s => ({ ...s, id: s.produit }))
-                  const rows = all.filter(s => !stockSearch || (s.produit || '').toLowerCase().includes(stockSearch.toLowerCase()))
-                  return (<>
-                    {all.length > PAGE_SIZE && <Input size="sm" value={stockSearch} onChange={e => setStockSearch(e.target.value)} placeholder="Rechercher un produit…" style={{ maxWidth: 280, marginBottom: 'var(--sp-3)' }} />}
-                    {rows.length
-                      ? (<><DataTable columns={productColumns(catTab)} rows={pageSlice(rows, stockPage)} /><Pager page={stockPage} setPage={setStockPage} total={rows.length} /></>)
-                      : <PanelEmpty icon="search" label="Aucun produit ne correspond à la recherche." />}
-                  </>)
-                })() : <p style={{ font: '400 14px/1.25 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>{catTab !== 'superette' ? 'Aucun comptage encore.' : 'Aucun mouvement encore.'}</p>}
+                {all.length ? (<>
+                  {all.length > PAGE_SIZE && <Input size="sm" value={stockSearch} onChange={e => setStockSearch(e.target.value)} placeholder="Rechercher un produit…" style={{ maxWidth: 280, marginBottom: 'var(--sp-4)' }} />}
+                  {cardRows.length ? (<>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 'var(--sp-4)' }}>
+                      {pageSlice(cardRows, stockPage).map(s => {
+                        const pr = products.find(p => p.categorie === catTab && p.nom === s.produit)
+                        const low = pr && N(s.stock) < N(pr.seuil)
+                        const trend = latestTrendByProduct[catTab + '|' + s.produit]
+                        return (
+                          <div key={s.produit} style={{ padding: 'var(--sp-4)', background: 'var(--surface-panel)', borderRadius: 'var(--radius-2)', border: low ? '1px solid var(--state-alarm)' : '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                            <div style={{ font: 'var(--fw-semibold) 14px/1.3 var(--font-ui)', color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={s.produit}>{s.produit}</div>
+                            <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--sp-2)' }}>
+                              <span style={{ font: '800 28px/1 var(--font-display)', color: low ? 'var(--state-alarm)' : 'var(--text-primary)' }}>{N(s.stock)}</span>
+                              {pr?.unite && <span style={{ font: '400 13px/1 var(--font-ui)', color: 'var(--text-muted)' }}>{pr.unite}</span>}
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', minHeight: 20 }}>
+                              {!!trend && <span style={{ font: '400 12px/1.2 var(--font-data)', color: trend < 0 ? 'var(--state-alarm)' : 'var(--state-ok)' }}>{trend < 0 ? '↓' : '↑'}{Math.abs(trend)} depuis hier</span>}
+                              {low && <Badge tone="alarm">Bas (seuil {N(pr.seuil)})</Badge>}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <Pager page={stockPage} setPage={setStockPage} total={cardRows.length} />
+                  </>) : <PanelEmpty icon="search" label="Aucun produit ne correspond à la recherche." />}
+                </>) : <p style={{ font: '400 14px/1.25 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>{catTab !== 'superette' ? 'Aucun comptage encore.' : 'Aucun mouvement encore.'}</p>}
               </div>
 
               {catTab === 'superette' && isAdmin && (
@@ -649,7 +665,6 @@ export default function Stock() {
                 )
               })()}
 
-
               {catTab === 'lubrifiant' && ecartRows.length > 0 && (
                 <div>
                   <SectionLabel>Théorique vs déclaré</SectionLabel>
@@ -659,8 +674,7 @@ export default function Stock() {
                   <DataTable columns={ecartColumns} rows={ecartRows.map((r, i) => ({ ...r, id: i }))} />
                 </div>
               )}
-
-              {isAdmin ? (() => {
+              </>) : isAdmin ? (() => {
                 // Historique unifié : avant, 3 tableaux séparés (Journal des mouvements, Sorties
                 // déduites, Historique quotidien) qui se recoupaient — signalé par l'utilisateur
                 // comme des concepts trop proches, sans savoir lequel regarder. Une seule
