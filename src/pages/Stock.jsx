@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useOffre } from '../lib/offre.jsx'
 import { useAuth } from '../lib/auth.jsx'
@@ -269,9 +269,15 @@ export default function Stock() {
   }
   function ouvrirDetailVente(date) {
     setDetailVenteDate(date); setDetailVenteValues({}); setDetailVenteSearch(''); setErr('')
-    // Bug signalé : le panneau s'ouvre en bas de page, invisible sans défiler manuellement.
-    setTimeout(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' }), 50)
   }
+  // Bug signalé deux fois : le panneau s'ouvre en bas de page, jamais amené à l'écran. Un
+  // setTimeout à délai fixe pouvait se déclencher avant que React ait fini de monter le
+  // panneau (surtout sur mobile/lent) — un effet keyé sur detailVenteDate scroll une fois le
+  // DOM effectivement à jour, donc toujours après que le panneau existe réellement.
+  const detailVenteRef = useRef(null)
+  useEffect(() => {
+    if (detailVenteDate) detailVenteRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [detailVenteDate])
   async function enregistrerDetailVente() {
     const lignes = Object.entries(detailVenteValues).filter(([, v]) => v !== '' && N(v) > 0)
     if (!lignes.length) { setErr('Indiquez au moins un produit vendu.'); return }
@@ -1127,7 +1133,7 @@ export default function Stock() {
         const sup = products.filter(p => p.categorie === 'superette' && (!detailVenteSearch || p.nom.toLowerCase().includes(detailVenteSearch.toLowerCase())))
         const nbSaisis = Object.values(detailVenteValues).filter(v => v !== '' && N(v) > 0).length
         return (
-          <Panel title={`Détailler la vente du ${frDate(detailVenteDate)}`} actions={<Button size="sm" onClick={() => setDetailVenteDate(null)}>Fermer</Button>}>
+          <Panel sectionRef={detailVenteRef} title={`Détailler la vente du ${frDate(detailVenteDate)}`} actions={<Button size="sm" onClick={() => setDetailVenteDate(null)}>Fermer</Button>}>
             <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
               Ce montant a été déclaré sans dire quels articles ont été vendus. Indiquez ici les quantités de chaque produit — ça n'enregistre pas de nouvelle vente, juste le détail de celle déjà déclarée ce jour-là.
             </p>
