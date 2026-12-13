@@ -78,13 +78,15 @@ export default function Stock() {
   const [theorique, setTheorique] = useState([])
   const [snapshots, setSnapshots] = useState([])
   const [products, setProducts] = useState([])
+  // catTab doit être déclaré avant `nm` : blank('entree'), appelé juste dessous pour l'état
+  // initial de `nm`, lit catTab par closure — sinon ReferenceError (TDZ) au tout premier rendu.
+  const [catTab, setCatTab] = useState('gaz')   // onglet de catégorie actif (Gaz / Lubrifiant / Supérette) — regroupe toutes les infos de cette catégorie
+  const [catView, setCatView] = useState('stock')   // 'stock' (état actuel, en cartes) | 'historique' (chronologie) — deux vues séparées plutôt que tout empiler
   const [action, setAction] = useState(null)   // null | 'entree' | 'ajustement'
   const [nm, setNm] = useState(blank('entree'))
   const [fYears, setFYears] = useState([String(today().slice(0, 4))])
   const [fMonths, setFMonths] = useState([today().slice(5, 7)])
   const [fProduit, setFProduit] = useState('')
-  const [catTab, setCatTab] = useState('gaz')   // onglet de catégorie actif (Gaz / Lubrifiant / Supérette) — regroupe toutes les infos de cette catégorie
-  const [catView, setCatView] = useState('stock')   // 'stock' (état actuel, en cartes) | 'historique' (chronologie) — deux vues séparées plutôt que tout empiler
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [journalPage, setJournalPage] = useState(1)   // pagine aussi l'historique unifié (journal + sorties déduites + déclarations)
