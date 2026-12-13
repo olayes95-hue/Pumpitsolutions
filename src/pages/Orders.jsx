@@ -75,7 +75,7 @@ export default function Orders() {
   const [editRecId, setEditRecId] = useState(null)   // id de la réception en cours de correction (admin)
   const [editRecForm, setEditRecForm] = useState({})
   const [page, setPage] = useState(1); const [pageSize, setPageSize] = useState(25)
-  const [allReceptions, setAllReceptions] = useState([])   // toutes les réceptions carburant, toutes commandes confondues — voir "Réceptions carburant récentes"
+  const [allReceptions, setAllReceptions] = useState([])   // toutes les réceptions, toutes catégories/commandes confondues — voir "Réceptions récentes"
   const [recProduit, setRecProduit] = useState('essence')
   const [mainTab, setMainTab] = useState('historique')   // onglet actif : historique des commandes / réceptions récentes / gaz promo
   const [showGazPromoForm, setShowGazPromoForm] = useState(false)
@@ -112,7 +112,10 @@ export default function Orders() {
     setOrders(o.data || [])
     const m = {}; for (const x of (rt.data || [])) m[x.order_id] = x; setRecvTotals(m)
     const lm = {}; for (const x of (lv.data || [])) lm[x.order_id] = N(x.livre_reel); setLivreReel(lm)
-    setAllReceptions((ar.data || []).filter(r => r.fuel_orders?.categorie === 'carburant'))
+    // Avant : ne gardait que le carburant (c'était sa seule utilisation à l'origine) — gardait
+    // donc invisibles les réceptions gaz/lubrifiant/supérette une fois leurs onglets ajoutés
+    // ci-dessous (signalé par l'utilisateur : onglet Gaz toujours vide malgré des données réelles).
+    setAllReceptions(ar.data || [])
     setPriceRequests(ppr.data || [])
   }
 
