@@ -23,6 +23,17 @@ import { KpiClicable } from '../lib/KpiClicable.jsx'
 const N = (v) => (v ? (numFR(v) ?? 0) : 0)
 const PAGE_SIZE = 15
 
+// Journée supérette : 8h à 8h, pas minuit à minuit (précisé par l'utilisateur — avant 8h du
+// matin, une vente appartient encore à la journée business de la veille). Local à la caisse
+// supérette uniquement : ne touche pas à today() (lib/format), utilisé ailleurs dans l'app pour
+// des conventions de date différentes (relevés carburant...). Heure locale du navigateur, pas
+// UTC (contrairement à today()) — "8h" est une heure murale pour la vendeuse, pas UTC.
+function dateMetierSuperette(d = new Date()) {
+  const dt = new Date(d)
+  if (dt.getHours() < 8) dt.setDate(dt.getDate() - 1)
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+}
+
 // Pagination simple et fixe (15 lignes/page) pour les tableaux de journalisation
 // (Journal des mouvements, Sorties déduites, Historique quotidien) — pas de sélecteur
 // de taille, juste précédent/suivant, pour rester léger sur des tableaux déjà denses.
@@ -133,11 +144,12 @@ export default function Stock() {
   // itemisés, avec un ref unique par transaction (jamais "saisie-vendeuse-${date}") pour ne
   // jamais être effacée par le delete-par-ref de Submit.jsx > saveVendeuse() sur la même date.
   const [caisseOpen, setCaisseOpen] = useState(false)
+  const [caisseDate, setCaisseDate] = useState(dateMetierSuperette())   // rattrapage : champ libre, borné au mois sélectionné (superetteMois)
   const [caisseSearch, setCaisseSearch] = useState('')
   const [caissePanier, setCaissePanier] = useState([])   // [{nom, prix_vente, prix_achat, qte}]
   const [caisseRecu, setCaisseRecu] = useState('')
   const [caisseBusy, setCaisseBusy] = useState(false)
-  function ouvrirCaisse() { setCaisseOpen(true); setAction(null); setInventaireOpen(false); setCaisseSearch(''); setCaissePanier([]); setCaisseRecu(''); setCaisseNouveau(null); setErr('') }
+  function ouvrirCaisse() { setCaisseOpen(true); setAction(null); setInventaireOpen(false); setCaisseDate(dateMetierSuperette()); setCaisseSearch(''); setCaissePanier([]); setCaisseRecu(''); setCaisseNouveau(null); setErr('') }
   function ajouterAuPanier(p) {
     setCaissePanier(panier => {
       const i = panier.findIndex(l => l.nom === p.nom)
@@ -150,6 +162,33 @@ export default function Stock() {
   const caisseMonnaie = caisseRecu !== '' ? N(caisseRecu) - caisseTotal : null
   const [caisseNouveau, setCaisseNouveau] = useState(null)   // null | {nom, prix_achat, prix_vente} — créer un produit absent du catalogue, directement depuis la caisse
   const [caisseNouveauBusy, setCaisseNouveauBusy] = useState(false)
+
+  // Mois supérette — "rajoute la notion de mois puisqu'il y aura des rattrapages à faire
+  // parfois" (demande explicite). Pilote le panneau "Jours à rattraper" et le rappel
+  // d'inventaire mensuel, et borne la date de la caisse ci-dessus.
+  const [superetteMois, setSuperetteMois] = useState(dateMetierSuperette().slice(0, 7))
+  const [superetteMoisData, setSuperetteMoisData] = useState({ declarees: [], joursDetailles: new Set(), inventaireFait: false })
+  useEffect(() => {
+    if (!stationId || !(catTab === 'superette' || isVendeuse)) return
+    const debut = superetteMois + '-01'
+    const fin = new Date(Number(superetteMois.slice(0, 4)), Number(superetteMois.slice(5, 7)), 0).toISOString().slice(0, 10)
+    Promise.all([
+      supabase.from('daily_reports').select('report_date, superette_espece').eq('station_id', stationId).gt('superette_espece', 0).gte('report_date', debut).lte('report_date', fin),
+      supabase.from('stock_movements').select('date_mouvement, type, source').eq('station_id', stationId).eq('categorie', 'superette').not('produit', 'is', null).gte('date_mouvement', debut).lte('date_mouvement', fin),
+    ]).then(([dr, sm]) => {
+      const joursDetailles = new Set((sm.data || []).map(r => r.date_mouvement))
+      const inventaireFait = (sm.data || []).some(r => r.type === 'ajustement' && r.source === 'inventaire')
+      setSuperetteMoisData({ declarees: dr.data || [], joursDetailles, inventaireFait })
+    })
+  }, [stationId, catTab, isVendeuse, superetteMois])
+  const joursARattraper = useMemo(() =>
+    superetteMoisData.declarees.filter(r => !superetteMoisData.joursDetailles.has(r.report_date)),
+    [superetteMoisData])
+  function moisSuivant(delta) {
+    const [y, m] = superetteMois.split('-').map(Number)
+    const d = new Date(y, m - 1 + delta, 1)
+    setSuperetteMois(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+  }
   // Modifier un prix déjà renseigné (pas juste compléter un trou, cf. completer_produit_manquant
   // plus haut) — demande explicite de l'utilisateur, "avec historisation". Si manage_products :
   // écriture directe sur products, déjà historisée automatiquement (trigger
@@ -206,18 +245,18 @@ export default function Stock() {
   async function validerCaisse() {
     if (!caissePanier.length) { setErr('Le panier est vide.'); return }
     setCaisseBusy(true); setErr('')
-    const ref = `caisse-${today()}-${Date.now()}`
+    const ref = `caisse-${caisseDate}-${Date.now()}`
     const rows = caissePanier.map(l => ({
       station_id: stationId, categorie: 'superette', type: 'sortie', source: 'vente',
       produit: l.nom, quantite: l.qte, valeur: l.prix_achat * l.qte,
-      note: 'Vente caisse', ref, date_mouvement: today(), created_by: session.user.id,
+      note: 'Vente caisse', ref, date_mouvement: caisseDate, created_by: session.user.id,
     }))
     const { error } = await supabase.from('stock_movements').insert(rows)
     if (error) { setCaisseBusy(false); setErr(error.message); return }
     // Compte comme "déjà détaillé" dans la réconciliation CA supérette de Submit.jsx — origine
     // 'caisse' pour ne jamais être effacé par sa propre sauvegarde (migration_v228).
     const ventes = caissePanier.map(l => ({
-      station_id: stationId, report_date: today(), product_id: l.id || null, nom: l.nom,
+      station_id: stationId, report_date: caisseDate, product_id: l.id || null, nom: l.nom,
       quantite: l.qte, prix_vente: l.prix_vente, montant: l.prix_vente * l.qte,
       created_by: session.user.id, origine: 'caisse',
     }))
@@ -243,8 +282,21 @@ export default function Stock() {
       date_mouvement: detailVenteDate, created_by: session.user.id,
     }))
     const { error } = await supabase.from('stock_movements').insert(rows)
+    if (error) { setDetailVenteBusy(false); setErr(error.message); return }
+    // Compte comme "déjà détaillé" dans la réconciliation CA supérette (comme la caisse) —
+    // origine 'rattrapage' distincte de 'caisse' pour distinguer plus tard une vraie vente en
+    // temps réel d'un rattrapage fait après coup (utile pour un audit).
+    const ventes = lignes.map(([produit, v]) => {
+      const pr = products.find(p => p.categorie === 'superette' && p.nom === produit)
+      return {
+        station_id: stationId, report_date: detailVenteDate, product_id: pr?.id || null, nom: produit,
+        quantite: N(v), prix_vente: N(pr?.prix_vente), montant: N(v) * N(pr?.prix_vente),
+        created_by: session.user.id, origine: 'rattrapage',
+      }
+    })
+    const { error: err2 } = await supabase.from('superette_sales').insert(ventes)
     setDetailVenteBusy(false)
-    if (error) { setErr(error.message); return }
+    if (err2) { setErr(err2.message); return }
     flash(`${rows.length} produit(s) détaillé(s)`)
     setDetailVenteDate(null); setDetailVenteValues({})
     load()
@@ -555,6 +607,45 @@ export default function Stock() {
         </AlertBanner>
       )}
 
+      {/* ===== MOIS SUPÉRETTE — sélecteur de mois, rappel d'inventaire, jours à rattraper
+          (demande explicite : "rajoute la notion de mois puisqu'il y aura des rattrapages à
+          faire parfois"). Visible à la fois pour la vendeuse et pour l'admin sur l'onglet
+          Supérette. ===== */}
+      {(catTab === 'superette' || isVendeuse) && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)' }}>
+            <Button size="sm" onClick={() => moisSuivant(-1)}>‹</Button>
+            <span style={{ font: 'var(--fw-semibold) 15px/1.2 var(--font-ui)', color: 'var(--text-primary)', minWidth: 140, textAlign: 'center' }}>
+              {new Date(Number(superetteMois.slice(0, 4)), Number(superetteMois.slice(5, 7)) - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}
+            </span>
+            <Button size="sm" disabled={superetteMois >= dateMetierSuperette().slice(0, 7)} onClick={() => moisSuivant(1)}>›</Button>
+          </div>
+
+          {!superetteMoisData.inventaireFait && (
+            <AlertBanner tone="info" title="Inventaire du mois pas encore fait"
+              action={<Button size="sm" onClick={startInventaire}>Faire l'inventaire</Button>}>
+              Pas bloquant pour la caisse, mais à faire au moins une fois ce mois-ci pour garder un stock fiable.
+            </AlertBanner>
+          )}
+
+          {joursARattraper.length > 0 && (
+            <Panel title={`Jours à rattraper — ${joursARattraper.length}`} status="alarm">
+              <p style={{ font: '400 14px/1.4 var(--font-ui)', color: 'var(--text-muted)', marginTop: 0 }}>
+                Le chef de piste a déclaré un montant ces jours-là sans qu'aucun produit n'ait été détaillé (ni caisse, ni saisie). Cliquez pour indiquer ce qui a été vendu.
+              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                {joursARattraper.map(r => (
+                  <div key={r.report_date} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'var(--sp-3)', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)' }}>
+                    <span>{frDate(r.report_date)} — <b>{fcfa(r.superette_espece)}</b> déclarés</span>
+                    <Button size="sm" tone="dark" onClick={() => ouvrirDetailVente(r.report_date)}>Détailler</Button>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
+        </div>
+      )}
+
       {/* ===== MÉTRIQUES — d'abord l'état de la catégorie, avant même les actions (demande
           explicite de l'utilisateur). Certaines se déplient au clic pour montrer le détail,
           plutôt que d'imposer le tableau en permanence. ===== */}
@@ -633,8 +724,15 @@ export default function Stock() {
           </div>
         ) : caisseOpen ? (() => {
           const supProducts = products.filter(p => p.categorie === 'superette' && (!caisseSearch || p.nom.toLowerCase().includes(caisseSearch.toLowerCase())))
+          const estRattrapage = caisseDate !== dateMetierSuperette()
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+                <Field label="Date de la vente" style={{ maxWidth: 180 }}>
+                  <Input type="date" value={caisseDate} max={dateMetierSuperette()} onChange={e => setCaisseDate(e.target.value)} />
+                </Field>
+                {estRattrapage && <Badge tone="warn">Rattrapage — pas la journée en cours</Badge>}
+              </div>
               <div style={{ display: 'flex', gap: 'var(--sp-5)', flexWrap: 'wrap', alignItems: 'flex-start' }}>
                 <div style={{ flex: '2 1 320px', minWidth: 0 }}>
                   <Input size="sm" value={caisseSearch} onChange={e => setCaisseSearch(e.target.value)} placeholder="Rechercher un produit…" style={{ marginBottom: 'var(--sp-3)' }} />
@@ -1025,7 +1123,7 @@ export default function Stock() {
         )
       })()}
 
-      {vueVendeuse && detailVenteDate && (() => {
+      {detailVenteDate && (() => {
         const sup = products.filter(p => p.categorie === 'superette' && (!detailVenteSearch || p.nom.toLowerCase().includes(detailVenteSearch.toLowerCase())))
         const nbSaisis = Object.values(detailVenteValues).filter(v => v !== '' && N(v) > 0).length
         return (

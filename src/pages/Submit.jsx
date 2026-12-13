@@ -111,6 +111,11 @@ export default function Submit() {
   const [gazEspeceTouched, setGazEspeceTouched] = useState(false)
   const [gazPromoEspeceTouched, setGazPromoEspeceTouched] = useState(false)
   const [lubEspeceTouched, setLubEspeceTouched] = useState(false)
+  // Espèces supérette : proposées depuis le total du jour déjà enregistré via la caisse (ou un
+  // rattrapage) dans Stock.jsx, même logique que gaz/lubrifiant ci-dessus — demande explicite
+  // de l'utilisateur ("le montant vendu tous les jours est proposé... il peut modifier").
+  const [superetteEspeceTouched, setSuperetteEspeceTouched] = useState(false)
+  const [caisseJourTotal, setCaisseJourTotal] = useState(null)
   // Suivi des bouteilles de gaz par état (pleines/vides/consignées, voir migration_v134) :
   // { [taille]: { consigneQte, consigneMontant } } — « avec consigne » est une part du total
   // déjà saisi dans gaz_vendu_{taille} (le reste est implicitement « échange »), jamais une
@@ -352,7 +357,7 @@ export default function Submit() {
   async function load(d) {
     setMsg(''); setErr(''); setErrTarget('top')
     // Les 6 requêtes du jour sont lancées EN PARALLÈLE (avant : en série ≈ 6× la latence réseau).
-    const [r, ex, dep, dl, at, rt, sub, gm] = await Promise.all([
+    const [r, ex, dep, dl, at, rt, sub, gm, css] = await Promise.all([
       supabase.from('daily_reports').select('*').eq('report_date', d).eq('station_id', stationId).maybeSingle(),
       supabase.from('expenses').select('*').eq('report_date', d).eq('station_id', stationId),
       supabase.from('deposits').select('*').eq('report_date', d).eq('station_id', stationId),
@@ -361,7 +366,9 @@ export default function Submit() {
       supabase.from('v_order_reception').select('*').eq('station_id', stationId),
       supabase.from('submissions').select('moment').eq('report_date', d).eq('station_id', stationId),
       supabase.from('gaz_mouvements_bouteilles').select('*').eq('report_date', d).eq('station_id', stationId),
+      supabase.from('superette_sales').select('montant').eq('report_date', d).eq('station_id', stationId).in('origine', ['caisse', 'rattrapage']),
     ])
+    setCaisseJourTotal((css.data || []).reduce((s, x) => s + N(x.montant), 0))
     setSubmittedMoments(new Set((sub.data || []).map(x => x.moment)))
     // Reconstruit la part « avec consigne » et les retours depuis les mouvements déjà
     // enregistrés ce jour (relecture d'un jour passé) — vide sinon (nouvelle journée).
@@ -391,7 +398,7 @@ export default function Submit() {
       // Valeurs déjà déclarées (espèces) : ne jamais les recalculer silencieusement par-dessus
       // à la relecture d'un jour passé (les prix peuvent avoir changé depuis) — seule une vraie
       // modification du gérant doit les changer, via le champ lui-même.
-      setGazEspeceTouched(true); setLubEspeceTouched(true); setGazPromoEspeceTouched(true)
+      setGazEspeceTouched(true); setLubEspeceTouched(true); setGazPromoEspeceTouched(true); setSuperetteEspeceTouched(true)
     }
     // Restauration silencieuse (pas de bannière) : un brouillon existe dès qu'une saisie du
     // jour est en cours, que la page ait redémarré ou non — l'afficher à chaque fois serait
@@ -403,12 +410,12 @@ export default function Submit() {
       setLub(draft.lub || {}); setLubVendu(draft.lubVendu || {})
       setGazPromoStock(draft.gazPromoStock || {}); setGazPromoVendu(draft.gazPromoVendu || {})
       setCarburantExtra(draft.carburantExtra || {})
-      setGazEspeceTouched(false); setLubEspeceTouched(false); setGazPromoEspeceTouched(false)
+      setGazEspeceTouched(false); setLubEspeceTouched(false); setGazPromoEspeceTouched(false); setSuperetteEspeceTouched(false)
     } else {
       setF({ ...EMPTY, ess_pu: settings.essence_pv, gas_pu: settings.gasoil_pv }); setLub({}); setLubVendu({})
       setGazPromoStock({}); setGazPromoVendu({})
       setCarburantExtra({})
-      setGazEspeceTouched(false); setLubEspeceTouched(false); setGazPromoEspeceTouched(false)
+      setGazEspeceTouched(false); setLubEspeceTouched(false); setGazPromoEspeceTouched(false); setSuperetteEspeceTouched(false)
     }
     setLubVenduSplit({}); setLubStockSplit({})
     // Dépenses/versements/achats : la base fait autorité dès qu'il y a quelque chose ; sinon,
@@ -684,6 +691,12 @@ export default function Submit() {
     if (!showVenduLubGaz || lubEspeceTouched) return
     set('lubrifiant_espece', lubEspeceCalc ? formatThousands(String(Math.round(lubEspeceCalc))) : '0')
   }, [lubEspeceCalc, showVenduLubGaz, lubEspeceTouched])
+  // Espèces supérette : proposées depuis le total déjà encaissé via la caisse de Stock.jsx ce
+  // jour-là (voir load() > superette_sales) — le gérant reste libre de corriger.
+  useEffect(() => {
+    if (!activite('superette') || superetteEspeceTouched || caisseJourTotal == null) return
+    set('superette_espece', caisseJourTotal ? formatThousands(String(Math.round(caisseJourTotal))) : '0')
+  }, [caisseJourTotal, superetteEspeceTouched])
   // Litres/Prix/Bon/Espèces sont 4 champs saisis indépendamment — rien ne garantit que
   // Bon + Espèces corresponde à Litres × Prix/L. Vérification en temps réel, non bloquante
   // (juste un repère visuel), pour repérer une saisie incohérente avant l'envoi.
@@ -1499,7 +1512,7 @@ export default function Submit() {
           <div style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap', marginTop: 'var(--sp-4)' }}>
             {activite('gaz') && <Field label="Espèces gaz" style={{ flex: '1 1 160px' }}><Input type="text" inputMode="decimal" numeric {...touchedNumProps('gaz_espece', setGazEspeceTouched)} /></Field>}
             {has('gaz_promo') && gazPromoTypes.length > 0 && <Field label="Espèces gaz promo" style={{ flex: '1 1 160px' }}><Input type="text" inputMode="decimal" numeric {...touchedNumProps('gaz_promo_espece', setGazPromoEspeceTouched)} /></Field>}
-            {activite('superette') && <Field label="Espèces supérette" style={{ flex: '1 1 160px' }}><Input type="text" inputMode="decimal" numeric {...numProps('superette_espece')} /></Field>}
+            {activite('superette') && <Field label="Espèces supérette" style={{ flex: '1 1 160px' }}><Input type="text" inputMode="decimal" numeric {...touchedNumProps('superette_espece', setSuperetteEspeceTouched)} /></Field>}
             {activite('lubrifiant') && <Field label="Espèces lubrifiant" style={{ flex: '1 1 160px' }}><Input type="text" inputMode="decimal" numeric {...touchedNumProps('lubrifiant_espece', setLubEspeceTouched)} /></Field>}
             {/* Réglage par station (mobile_money_actif, migration_v146), pas une fonction d'offre :
                 certaines stations l'utilisent, d'autres non. Toujours distinct des espèces — ne
