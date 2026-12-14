@@ -5,6 +5,7 @@ import { useAuth } from '../lib/auth.jsx'
 import { useStation } from '../lib/station.jsx'
 import { fcfa, frDate, numFR, today } from '../lib/format'
 import { STOCK_MOVEMENT_TONES, STOCK_SOURCE_TONES } from '../lib/tones'
+import { resolveProductsForStation, orStationOuPartage } from '../lib/products'
 import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
 import { Button } from '../ds/pumpit/components/core/Button.jsx'
 import { Badge } from '../ds/pumpit/components/core/Badge.jsx'
@@ -151,7 +152,7 @@ export default function Stock() {
     }
     let { data, error } = await supabase.from('products').insert(payload).select().single()
     if (error && /duplicate|unique/i.test(error.message)) {
-      const ex = await supabase.from('products').select('*').eq('categorie', 'superette').eq('nom', nom).maybeSingle()
+      const ex = await supabase.from('products').select('*').eq('categorie', 'superette').eq('nom', nom).eq('station_id', stationId).maybeSingle()
       data = ex.data
     } else if (error) { setDetailVenteNouveauBusy(false); setErr(error.message); return }
     if (!data) { setDetailVenteNouveauBusy(false); setErr('Article introuvable après création.'); return }
@@ -228,10 +229,18 @@ export default function Stock() {
     const prix_vente = prixEditForm.prix_vente !== '' ? numFR(prixEditForm.prix_vente) : null
     setPrixEditBusy(true); setErr('')
     if (peutEditerProduits) {
-      const { error } = await supabase.from('products').update({ prix_achat, prix_vente }).eq('id', p.id)
+      // Jamais un update direct par id : p peut être la ligne PARTAGÉE (station_id null), la
+      // modifier changerait le prix pour toutes les stations. La RPC clone-sur-écriture la ligne
+      // de CETTE station si besoin (migration_v230 — "on peut ne pas avoir les mêmes prix pour
+      // les deux stations").
+      const { data, error } = await supabase.rpc('definir_infos_produit_station', {
+        p_categorie: p.categorie, p_nom: p.nom, p_station_id: stationId,
+        p_seuil: null, p_unite: null, p_conditionnement_nom: null, p_conditionnement_qte: null,
+        p_prix_achat: prix_achat, p_prix_vente: prix_vente,
+      })
       setPrixEditBusy(false)
       if (error) { setErr(error.message); return }
-      setProducts(ps => ps.map(x => x.id === p.id ? { ...x, prix_achat, prix_vente } : x))
+      setProducts(ps => [...ps.filter(x => x.categorie !== data.categorie || x.nom !== data.nom), data])
       flash('Prix mis à jour')
     } else {
       const rows = []
@@ -257,7 +266,7 @@ export default function Stock() {
     }
     let { data, error } = await supabase.from('products').insert(payload).select().single()
     if (error && /duplicate|unique/i.test(error.message)) {
-      const ex = await supabase.from('products').select('*').eq('categorie', 'superette').eq('nom', nom).maybeSingle()
+      const ex = await supabase.from('products').select('*').eq('categorie', 'superette').eq('nom', nom).eq('station_id', stationId).maybeSingle()
       data = ex.data
     } else if (error) { setCaisseNouveauBusy(false); setErr(error.message); return }
     if (!data) { setCaisseNouveauBusy(false); setErr('Article introuvable après création.'); return }
@@ -361,11 +370,11 @@ export default function Stock() {
       supabase.from('v_stock_valeur').select('*').eq('station_id', stationId),
       supabase.from('stock_movements').select('*').eq('station_id', stationId).order('date_mouvement', { ascending: false }).limit(400),
       supabase.from('v_sorties_deduites').select('*').eq('station_id', stationId).order('report_date', { ascending: false }).limit(400),
-      supabase.from('products').select('*').eq('actif', true).order('ordre'),
+      orStationOuPartage(supabase.from('products').select('*').eq('actif', true).order('ordre'), stationId),
       supabase.from('v_stock_theorique').select('*').eq('station_id', stationId),
       supabase.from('stock_declarations_snapshot').select('*').eq('station_id', stationId).order('report_date', { ascending: false }).limit(200),
     ])
-    setStock(sp.data || []); setValeur(sv.data || []); setMvts(mv.data || []); setSorties(so.data || []); setProducts(pr.data || [])
+    setStock(sp.data || []); setValeur(sv.data || []); setMvts(mv.data || []); setSorties(so.data || []); setProducts(resolveProductsForStation(pr.data, stationId))
     setTheorique(th.data || []); setSnapshots(sn.data || [])
   }
   useEffect(() => { load() }, [stationId])
@@ -458,8 +467,11 @@ export default function Stock() {
   async function enregistrerCompletion(p) {
     const f = draftDe(p)
     setCompleterBusyId(p.id); setErr('')
-    const { error } = await supabase.rpc('completer_produit_manquant', {
-      p_product_id: p.id,
+    // Station-aware (migration_v230) : comble les trous sur LA LIGNE DE CETTE STATION (clonée de
+    // la partagée si besoin), jamais sur la ligne partagée qui servirait sinon de référence aux
+    // autres stations.
+    const { data, error } = await supabase.rpc('completer_produit_manquant_station', {
+      p_categorie: p.categorie, p_nom: p.nom, p_station_id: stationId,
       p_seuil: f.seuil !== '' ? numFR(f.seuil) : null,
       p_unite: f.unite || null,
       p_conditionnement_nom: f.conditionnement_nom || null,
@@ -469,17 +481,7 @@ export default function Stock() {
     })
     setCompleterBusyId(null)
     if (error) { setErr(error.message); return }
-    // Ne comble que les trous côté base (voir la RPC) — on reflète ici la même règle pour l'état
-    // local, sans écraser une valeur déjà présente si jamais le formulaire en proposait une autre.
-    setProducts(ps => ps.map(x => x.id !== p.id ? x : {
-      ...x,
-      seuil: (!N(x.seuil) && f.seuil !== '') ? numFR(f.seuil) : x.seuil,
-      unite: x.unite == null && f.unite ? f.unite : x.unite,
-      conditionnement_nom: x.conditionnement_nom == null && f.conditionnement_nom ? f.conditionnement_nom : x.conditionnement_nom,
-      conditionnement_qte: x.conditionnement_qte == null && f.conditionnement_qte !== '' ? numFR(f.conditionnement_qte) : x.conditionnement_qte,
-      prix_achat: x.prix_achat == null && f.prix_achat !== '' ? numFR(f.prix_achat) : x.prix_achat,
-      prix_vente: x.prix_vente == null && f.prix_vente !== '' ? numFR(f.prix_vente) : x.prix_vente,
-    }))
+    setProducts(ps => [...ps.filter(x => x.categorie !== data.categorie || x.nom !== data.nom), data])
     setCompleterDrafts(d => { const n = { ...d }; delete n[p.id]; return n })
     flash('Infos produit complétées')
   }
@@ -498,7 +500,7 @@ export default function Stock() {
     }
     let { data, error } = await supabase.from('products').insert(payload).select().single()
     if (error && /duplicate|unique/i.test(error.message)) {
-      const ex = await supabase.from('products').select('*').eq('categorie', inventaireCat).eq('nom', nom).maybeSingle()
+      const ex = await supabase.from('products').select('*').eq('categorie', inventaireCat).eq('nom', nom).eq('station_id', stationId).maybeSingle()
       data = ex.data
     } else if (error) { setInventaireCreateBusy(false); setErr(error.message); return }
     if (!data) { setInventaireCreateBusy(false); setErr('Article introuvable après création.'); return }
