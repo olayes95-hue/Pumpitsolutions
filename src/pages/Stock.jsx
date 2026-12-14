@@ -137,6 +137,28 @@ export default function Stock() {
   const [detailVenteValues, setDetailVenteValues] = useState({})
   const [detailVenteSearch, setDetailVenteSearch] = useState('')
   const [detailVenteBusy, setDetailVenteBusy] = useState(false)
+  const [detailVenteNouveau, setDetailVenteNouveau] = useState(null)   // null | {nom, prix_achat, prix_vente} — créer un produit absent du catalogue, directement depuis le détail
+  const [detailVenteNouveauBusy, setDetailVenteNouveauBusy] = useState(false)
+  async function creerProduitDetailVente() {
+    const nom = (detailVenteNouveau.nom || '').trim()
+    if (!nom) { setErr('Donnez un nom à l\'article.'); return }
+    setDetailVenteNouveauBusy(true); setErr('')
+    const payload = {
+      categorie: 'superette', nom, unite: 'unité',
+      prix_achat: numFR(detailVenteNouveau.prix_achat), prix_vente: numFR(detailVenteNouveau.prix_vente),
+      station_id: stationId, created_by: session.user.id, ordre: 100,
+      statut: peutEditerProduits ? 'valide' : 'en_attente', actif: true,
+    }
+    let { data, error } = await supabase.from('products').insert(payload).select().single()
+    if (error && /duplicate|unique/i.test(error.message)) {
+      const ex = await supabase.from('products').select('*').eq('categorie', 'superette').eq('nom', nom).maybeSingle()
+      data = ex.data
+    } else if (error) { setDetailVenteNouveauBusy(false); setErr(error.message); return }
+    if (!data) { setDetailVenteNouveauBusy(false); setErr('Article introuvable après création.'); return }
+    setProducts(p => [...p.filter(x => x.id !== data.id), data])
+    setDetailVenteValues(v => ({ ...v, [data.nom]: v[data.nom] || '1' }))
+    setDetailVenteNouveau(null); setDetailVenteNouveauBusy(false); setDetailVenteSearch('')
+  }
 
   // Caisse supérette — demande explicite de l'utilisateur ("je veux que ça agisse comme une
   // véritable caisse") : panier multi-produits avec total en direct + rendu de monnaie, intégré
@@ -269,7 +291,7 @@ export default function Stock() {
     load()
   }
   function ouvrirDetailVente(date, montant = 0) {
-    setDetailVenteDate(date); setDetailVenteMontant(montant); setDetailVenteValues({}); setDetailVenteSearch(''); setErr('')
+    setDetailVenteDate(date); setDetailVenteMontant(montant); setDetailVenteValues({}); setDetailVenteSearch(''); setDetailVenteNouveau(null); setErr('')
   }
   // Bug signalé deux fois : le panneau s'ouvre en bas de page, jamais amené à l'écran. Un
   // setTimeout à délai fixe pouvait se déclencher avant que React ait fini de monter le
@@ -1188,6 +1210,24 @@ export default function Stock() {
               <div><div style={{ font: '400 12px/1.2 var(--font-ui)', color: 'var(--text-muted)' }}>Écart</div><div style={{ font: 'var(--fw-semibold) 16px/1.3 var(--font-ui)', color: ecart === 0 ? 'var(--state-ok)' : 'var(--state-alarm)' }}>{fcfa(ecart)}</div></div>
             </div>
             <Input size="sm" value={detailVenteSearch} onChange={e => setDetailVenteSearch(e.target.value)} placeholder="Rechercher un produit…" style={{ marginBottom: 'var(--sp-4)' }} />
+            {detailVenteNouveau ? (
+              <div style={{ padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)', border: '1px solid var(--border-hairline)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', marginBottom: 'var(--sp-4)' }}>
+                <AlertBanner tone={peutEditerProduits ? 'ok' : 'warn'} title="Nouvel article">
+                  {peutEditerProduits ? 'Disponible immédiatement au catalogue.' : "Partira en attente de validation par le directeur, mais utilisable tout de suite pour ce détail."}
+                </AlertBanner>
+                <Field label="Nom"><Input value={detailVenteNouveau.nom} onChange={e => setDetailVenteNouveau(n => ({ ...n, nom: e.target.value }))} /></Field>
+                <div style={{ display: 'flex', gap: 'var(--sp-3)' }}>
+                  <Field label="Prix d'achat" style={{ flex: 1 }}><Input type="text" inputMode="decimal" numeric value={detailVenteNouveau.prix_achat} onChange={e => setDetailVenteNouveau(n => ({ ...n, prix_achat: e.target.value }))} /></Field>
+                  <Field label="Prix de vente" style={{ flex: 1 }}><Input type="text" inputMode="decimal" numeric value={detailVenteNouveau.prix_vente} onChange={e => setDetailVenteNouveau(n => ({ ...n, prix_vente: e.target.value }))} /></Field>
+                </div>
+                <div style={{ display: 'flex', gap: 'var(--sp-3)' }}>
+                  <Button tone="primary" size="sm" disabled={detailVenteNouveauBusy} onClick={creerProduitDetailVente}>{detailVenteNouveauBusy ? 'Création…' : 'Créer et ajouter à la liste'}</Button>
+                  <Button size="sm" onClick={() => setDetailVenteNouveau(null)}>Annuler</Button>
+                </div>
+              </div>
+            ) : (
+              <Button size="sm" style={{ marginBottom: 'var(--sp-4)' }} onClick={() => setDetailVenteNouveau({ nom: detailVenteSearch.trim(), prix_achat: '', prix_vente: '' })}>+ Produit absent de la liste</Button>
+            )}
             <div style={{ maxHeight: 400, overflowY: 'auto', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)' }}>
               {sup.length ? sup.map(p => (
                 <div key={p.nom} style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-3)', padding: 'var(--sp-3) var(--sp-4)', borderBottom: '1px solid var(--border-hairline)' }}>
