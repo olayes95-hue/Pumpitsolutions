@@ -29,6 +29,7 @@ export default function PriceHistory() {
     { key: 'changed_at', header: 'Date', render: r => frDateTime(r.changed_at) },
     { key: 'produit', header: 'Produit' },
     { key: 'categorie', header: 'Catégorie' },
+    { key: 'station_nom', header: 'Station', render: r => r.station_nom || <span style={{ color: 'var(--text-muted)' }}>Toutes (partagé)</span> },
     { key: 'champ', header: 'Champ', render: r => CHAMP_LABEL[r.champ] || r.champ },
     { key: 'ancienne_valeur', header: 'Ancien prix', align: 'right', render: r => r.ancienne_valeur != null ? fcfa(r.ancienne_valeur) : '—' },
     { key: 'nouvelle_valeur', header: 'Nouveau prix', align: 'right', render: r => r.nouvelle_valeur != null ? fcfa(r.nouvelle_valeur) : '—' },
