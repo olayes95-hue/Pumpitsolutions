@@ -6,6 +6,7 @@ import { PhotoThumb } from '../lib/photos.jsx'
 import { useAuth } from '../lib/auth.jsx'
 import { useStation } from '../lib/station.jsx'
 import { fcfa, today, numFR, frDate, formatThousands } from '../lib/format'
+import { resolveProductsForStation, orStationOuPartage } from '../lib/products'
 import { compressImage, compressStoredPhoto } from '../lib/image'
 import { addPendingRawPhoto, removePendingRawPhoto } from '../lib/pendingRawPhotos'
 import OrderReception from '../components/OrderReception.jsx'
@@ -205,21 +206,37 @@ export default function Submit() {
 
   useEffect(() => { supabase.from('settings').select('*').maybeSingle().then(({ data }) => data && setSettings(data)) }, [])
   useEffect(() => { supabase.from('suppliers').select('id,nom,categorie').order('nom').then(({ data }) => setSuppliers(data || [])) }, [])
-  useEffect(() => { supabase.from('products').select('nom, unite, conditionnement_nom, conditionnement_qte, prix_vente').eq('categorie', 'lubrifiant').eq('actif', true).order('ordre').then(({ data }) => { if (data && data.length) setLubTypes(data) }) }, [])
-  useEffect(() => { if (!has('gaz_promo')) return; supabase.from('products').select('nom, prix_vente').eq('categorie', 'gaz_promo').eq('actif', true).order('ordre').then(({ data }) => setGazPromoTypes(data || [])) }, [])
+  // Un produit peut avoir un prix propre à cette station, qui prévaut sur le prix partagé
+  // (migration_v230 — "on peut ne pas avoir les mêmes prix pour les deux stations") : chaque
+  // requête products ci-dessous récupère la ligne partagée ET celle de la station, réduites
+  // avec resolveProductsForStation (lib/products.js) à une seule ligne par produit.
+  useEffect(() => {
+    if (!stationId) return
+    orStationOuPartage(supabase.from('products').select('nom, categorie, station_id, unite, conditionnement_nom, conditionnement_qte, prix_vente').eq('categorie', 'lubrifiant').eq('actif', true), stationId).order('ordre')
+      .then(({ data }) => { const r = resolveProductsForStation(data, stationId); if (r.length) setLubTypes(r) })
+  }, [stationId])
+  useEffect(() => {
+    if (!has('gaz_promo') || !stationId) return
+    orStationOuPartage(supabase.from('products').select('nom, categorie, station_id, prix_vente').eq('categorie', 'gaz_promo').eq('actif', true), stationId).order('ordre')
+      .then(({ data }) => setGazPromoTypes(resolveProductsForStation(data, stationId)))
+  }, [stationId])
   useEffect(() => {
     if (!stationId) return
     Promise.all([
       supabase.from('station_machines').select('produit_id').eq('station_id', stationId),
-      supabase.from('products').select('id, nom, prix_vente').eq('categorie', 'carburant').eq('actif', true).eq('statut', 'valide'),
+      orStationOuPartage(supabase.from('products').select('id, nom, categorie, station_id, prix_vente').eq('categorie', 'carburant').eq('actif', true).eq('statut', 'valide'), stationId),
     ]).then(([sm, pr]) => {
       const ids = new Set((sm.data || []).map(x => x.produit_id))
-      setCarburantExtraTypes((pr.data || []).filter(p => ids.has(p.id) && p.nom !== 'Essence' && p.nom !== 'Gasoil'))
+      setCarburantExtraTypes(resolveProductsForStation(pr.data, stationId).filter(p => ids.has(p.id) && p.nom !== 'Essence' && p.nom !== 'Gasoil'))
     })
   }, [stationId])
-  useEffect(() => { supabase.from('products').select('nom,prix_vente,consigne_prix').eq('categorie', 'gaz').then(({ data }) => {
-    const m = {}, c = {}; (data || []).forEach(p => { m[p.nom] = N(p.prix_vente); c[p.nom] = N(p.consigne_prix) }); setGazPrices(m); setGazConsignePrices(c)
-  }) }, [])
+  useEffect(() => {
+    if (!stationId) return
+    orStationOuPartage(supabase.from('products').select('nom,categorie,station_id,prix_vente,consigne_prix').eq('categorie', 'gaz'), stationId).then(({ data }) => {
+      const resolved = resolveProductsForStation(data, stationId)
+      const m = {}, c = {}; resolved.forEach(p => { m[p.nom] = N(p.prix_vente); c[p.nom] = N(p.consigne_prix) }); setGazPrices(m); setGazConsignePrices(c)
+    })
+  }, [stationId])
   useEffect(() => { supabase.from('expense_categories').select('*').eq('actif', true).order('ordre').then(({ data }) => setExpenseCategories(data || [])) }, [])
   useEffect(() => { if (!stationId || !has('clients_credit')) return; supabase.from('clients').select('id,nom').eq('station_id', stationId).eq('actif', true).order('nom').then(({ data }) => setClients(data || [])) }, [stationId])
   useEffect(() => { if (!stationId) return; supabase.from('v_stock_theorique').select('produit, stock_theorique').eq('station_id', stationId).eq('categorie', 'lubrifiant').then(({ data }) => { const m = {}; (data || []).forEach(r => m[r.produit] = N(r.stock_theorique)); setLubTheorique(m) }) }, [stationId])
@@ -258,10 +275,10 @@ export default function Submit() {
 
   // Vendeuse : catalogue supérette (produits validés) + lignes de vente déjà saisies pour la journée
   useEffect(() => {
-    if (!isVendeuse) return
-    supabase.from('products').select('*').in('categorie', ['superette', 'autre']).eq('actif', true).eq('statut', 'valide').order('nom')
-      .then(({ data }) => setProds(data || []))
-  }, [isVendeuse])
+    if (!isVendeuse || !stationId) return
+    orStationOuPartage(supabase.from('products').select('*').in('categorie', ['superette', 'autre']).eq('actif', true).eq('statut', 'valide'), stationId).order('nom')
+      .then(({ data }) => setProds(resolveProductsForStation(data, stationId)))
+  }, [isVendeuse, stationId])
   useEffect(() => {
     if (!isVendeuse || !stationId) return
     supabase.from('superette_sales').select('*').eq('station_id', stationId).eq('report_date', date).order('id')
@@ -983,7 +1000,7 @@ export default function Submit() {
     }
     let { data, error } = await supabase.from('products').insert(payload).select().single()
     if (error && /duplicate|unique/i.test(error.message)) {
-      const ex = await supabase.from('products').select('*').eq('categorie', 'superette').eq('nom', nom).maybeSingle()
+      const ex = await supabase.from('products').select('*').eq('categorie', 'superette').eq('nom', nom).eq('station_id', stationId).maybeSingle()
       data = ex.data
     } else if (error) { setErr(error.message); return }
     if (!data) { setErr('Produit introuvable après ajout.'); return }

@@ -22,6 +22,7 @@ import { DataTable } from '../ds/pumpit/components/data/DataTable.jsx'
 import { GaugeBar } from '../ds/pumpit/components/data/GaugeBar.jsx'
 import { Kpi } from '../lib/Kpi.jsx'
 import { KpiClicable } from '../lib/KpiClicable.jsx'
+import { resolveProductsForStation, orStationOuPartage } from '../lib/products'
 
 // ============================================================
 // Fusion de "Journal de bord" (ce qu'il faut faire aujourd'hui) et "Tableau de
@@ -271,10 +272,13 @@ export default function Accueil() {
       setPoleUniteSeries(Object.entries(byMonth).sort(([a], [b]) => a.localeCompare(b)).map(([mois, value]) => ({ mois, value })))
     })()
   }, [uniteMode, poleEvolution, stationIdsKey, fenetre12From, fenetre12To])
+  // Un produit peut avoir un prix propre à cette station (migration_v230) — récupère la ligne
+  // partagée ET celle de la station, réduites à une seule ligne par produit (lib/products.js).
   useEffect(() => {
-    supabase.from('products').select('nom,prix_vente').eq('categorie', 'gaz').then(({ data }) => { const m = {}; for (const p of (data || [])) m[p.nom] = N(p.prix_vente); setGazPrices(m) })
-    supabase.from('products').select('nom,prix_vente').eq('categorie', 'lubrifiant').then(({ data }) => { const m = {}; for (const p of (data || [])) m[p.nom] = N(p.prix_vente); setLubPrices(m) })
-  }, [])
+    if (!stationId) return
+    orStationOuPartage(supabase.from('products').select('nom,categorie,station_id,prix_vente').eq('categorie', 'gaz'), stationId).then(({ data }) => { const m = {}; for (const p of resolveProductsForStation(data, stationId)) m[p.nom] = N(p.prix_vente); setGazPrices(m) })
+    orStationOuPartage(supabase.from('products').select('nom,categorie,station_id,prix_vente').eq('categorie', 'lubrifiant'), stationId).then(({ data }) => { const m = {}; for (const p of resolveProductsForStation(data, stationId)) m[p.nom] = N(p.prix_vente); setLubPrices(m) })
+  }, [stationId])
   useEffect(() => {
     if (!stationIdsActifs.length) return
     const { from, to } = periodBounds(year, month)

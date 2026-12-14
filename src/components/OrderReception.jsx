@@ -5,6 +5,7 @@ import { today } from '../lib/format'
 import { uploadEvidence } from '../lib/image'
 import { N, receptionner as receptionnerCommande, cumulStatus, packagingSplit } from '../lib/orderReception'
 import { ORDER_STATUS_TONES } from '../lib/tones'
+import { resolveProductsForStation, orStationOuPartage } from '../lib/products'
 import { Panel } from '../ds/pumpit/components/core/Panel.jsx'
 import { Button } from '../ds/pumpit/components/core/Button.jsx'
 import { IconButton } from '../ds/pumpit/components/core/IconButton.jsx'
@@ -34,11 +35,11 @@ export default function OrderReception({ stationId, date, settings = {}, onDone,
     const [o, rt, pr] = await Promise.all([
       supabase.from('fuel_orders').select('*').eq('station_id', stationId).in('statut', ['lancee', 'partielle']).order('created_at'),
       supabase.from('v_order_reception').select('*').eq('station_id', stationId),
-      supabase.from('products').select('categorie, nom, unite, conditionnement_nom, conditionnement_qte').eq('actif', true),
+      orStationOuPartage(supabase.from('products').select('categorie, nom, station_id, unite, conditionnement_nom, conditionnement_qte').eq('actif', true), stationId),
     ])
     setOrders(o.data || [])
     const m = {}; for (const x of (rt.data || [])) m[x.order_id] = x; setTotals(m)
-    setProducts(pr.data || [])
+    setProducts(resolveProductsForStation(pr.data, stationId))
   }
   useEffect(() => { load() }, [stationId])
 

@@ -25,6 +25,7 @@ import { Pagination } from '../ds/pumpit/components/data/Pagination.jsx'
 import { EvidenceUpload } from '../ds/pumpit/components/evidence/EvidenceUpload.jsx'
 import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
 import { Kpi } from '../lib/Kpi.jsx'
+import { resolveProductsForStation, orStationOuPartage } from '../lib/products'
 import GazPromoReceptions from '../components/GazPromoReceptions.jsx'
 const CATS = [['carburant', 'Carburant'], ['gaz', 'Gaz'], ['lubrifiant', 'Lubrifiant'], ['superette', 'Supérette']]
 // Lignes carburant par défaut (essence + gasoil commandés simultanément).
@@ -148,7 +149,13 @@ export default function Orders() {
   }
   useEffect(() => { load() }, [stationId])
   useEffect(() => { supabase.from('settings').select('*').maybeSingle().then(({ data }) => data && setSettings(data)) }, [])
-  useEffect(() => { supabase.from('products').select('*').eq('actif', true).order('ordre').then(({ data }) => setProducts(data || [])) }, [])
+  // Un produit peut avoir un prix propre à cette station (migration_v230) — récupère la ligne
+  // partagée ET celle de la station, réduites à une seule ligne par produit (lib/products.js).
+  useEffect(() => {
+    if (!stationId) return
+    orStationOuPartage(supabase.from('products').select('*').eq('actif', true), stationId).order('ordre')
+      .then(({ data }) => setProducts(resolveProductsForStation(data, stationId)))
+  }, [stationId])
   useEffect(() => { if (!stationId) return; supabase.from('v_latest_stock').select('bons_restant').eq('station_id', stationId).maybeSingle().then(({ data }) => setBonsRestant(N(data?.bons_restant))) }, [stationId])
   const pa = (produit) => produit === 'gasoil' ? N(settings.gasoil_pa) : N(settings.essence_pa)
   const flash = (m) => { setMsg(m); setTimeout(() => setMsg(''), 2500) }

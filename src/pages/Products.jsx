@@ -17,6 +17,7 @@ import { DataTable } from '../ds/pumpit/components/data/DataTable.jsx'
 import { Pagination } from '../ds/pumpit/components/data/Pagination.jsx'
 import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
 import PriceHistory from './PriceHistory.jsx'
+import { resolveProductsForStation, orStationOuPartage } from '../lib/products'
 
 const CATS = ['gaz', 'lubrifiant', 'superette', 'autre']
 const UNITES = ['bouteille', 'bidon', 'carton', 'fût', 'unité', 'litre', 'valeur']
@@ -76,16 +77,21 @@ export default function Products() {
   const [pendingBusy, setPendingBusy] = useState(false)
 
   async function load() {
-    const { data } = await supabase.from('products').select('*').order('categorie').order('ordre')
-    setList(data || [])
-    setOriginal(Object.fromEntries((data || []).map(p => [p.id, { prix_achat: p.prix_achat, prix_vente: p.prix_vente, consigne_prix: p.consigne_prix, consigne_prix_achat: p.consigne_prix_achat }])))
+    // Catalogue effectif de LA STATION ACTIVE (station picker global) : la ligne propre à la
+    // station prévaut sur la ligne partagée si elle existe (migration_v230 — "on peut ne pas
+    // avoir les mêmes prix pour les deux stations"). Changer de station dans le picker montre
+    // donc le catalogue de cette station-là.
+    const { data } = await orStationOuPartage(supabase.from('products').select('*'), stationId).order('categorie').order('ordre')
+    const resolved = resolveProductsForStation(data, stationId)
+    setList(resolved)
+    setOriginal(Object.fromEntries(resolved.map(p => [p.id, { nom: p.nom, categorie: p.categorie, prix_achat: p.prix_achat, prix_vente: p.prix_vente, consigne_prix: p.consigne_prix, consigne_prix_achat: p.consigne_prix_achat }])))
   }
   async function loadMesDemandes() {
     if (!peutProposer || !session?.user?.id) return
     const { data } = await supabase.from('product_price_requests').select('*, products(nom, categorie)').eq('demande_par', session.user.id).order('demande_at', { ascending: false })
     setMesDemandes(data || [])
   }
-  useEffect(() => { load() }, [])
+  useEffect(() => { load() }, [stationId])
   useEffect(() => { loadMesDemandes() }, [peutProposer, session?.user?.id])
   useEffect(() => { supabase.from('settings').select('*').maybeSingle().then(({ data }) => setSettings(data || {})) }, [])
   // Marge = prix de vente − prix d'achat : ce n'est pas une donnée saisie indépendamment,
@@ -138,19 +144,38 @@ export default function Products() {
     unite_stock: p.unite_stock || null, conditionnement_nom: p.conditionnement_nom || null,
     conditionnement_qte: numFR(p.conditionnement_qte), prix_achat_gros: numFR(p.prix_achat_gros),
     consigne_prix: numFR(p.consigne_prix), consigne_prix_achat: numFR(p.consigne_prix_achat) })
+  // nom/categorie restent une identité de catalogue, jamais station-spécifique (renommer ne
+  // doit pas "forker" le produit) — mise à jour directe sur la ligne visible si elles changent.
+  // Tout le reste (prix, seuil, unité, conditionnement, actif, ordre...) passe par la RPC
+  // station-aware : p.id peut être la ligne PARTAGÉE, l'écrire directement changerait la valeur
+  // pour toutes les stations qui n'ont pas encore leur propre dérogation (migration_v230/v232).
   async function save(p) {
-    const { error } = await supabase.from('products').update(productPayload(p)).eq('id', p.id)
-    if (error) setErr(error.message)
-    else { setDirty(d => { const n = new Set(d); n.delete(p.id); return n }); flash('Enregistré') }
+    const orig = original[p.id] || {}
+    if (p.nom !== orig.nom || p.categorie !== orig.categorie) {
+      const { error } = await supabase.from('products').update({ nom: p.nom, categorie: p.categorie }).eq('id', p.id)
+      if (error) { setErr(error.message); return false }
+    }
+    const { error } = await supabase.rpc('definir_infos_produit_station', {
+      p_categorie: orig.categorie || p.categorie, p_nom: orig.nom || p.nom, p_station_id: stationId,
+      p_seuil: numFR(p.seuil) ?? 0, p_unite: p.unite, p_actif: p.actif, p_ordre: numFR(p.ordre),
+      p_unite_stock: p.unite_stock || null, p_conditionnement_nom: p.conditionnement_nom || null,
+      p_conditionnement_qte: numFR(p.conditionnement_qte), p_prix_achat_gros: numFR(p.prix_achat_gros),
+      p_prix_achat: numFR(p.prix_achat), p_prix_vente: numFR(p.prix_vente),
+      p_consigne_prix: numFR(p.consigne_prix), p_consigne_prix_achat: numFR(p.consigne_prix_achat),
+    })
+    if (error) { setErr(error.message); return false }
+    setDirty(d => { const n = new Set(d); n.delete(p.id); return n })
+    return true
   }
+  async function saveOne(p) { (await save(p)) ? flash('Enregistré') : null; load() }
   async function saveAll() {
     const toSave = list.filter(p => dirty.has(p.id))
     if (!toSave.length) return
     setSaving(true)
-    const results = await Promise.all(toSave.map(p => supabase.from('products').update(productPayload(p)).eq('id', p.id)))
+    const results = await Promise.all(toSave.map(save))
     setSaving(false)
-    const failed = results.find(r => r.error)
-    if (failed) setErr(failed.error.message)
+    const failed = results.includes(false)
+    if (failed) setErr('Échec de l\'enregistrement de certains produits')
     else { setDirty(new Set()); flash(`${toSave.length} produit(s) enregistré(s)`); load() }
   }
   async function del(id) { await supabase.from('products').delete().eq('id', id); load() }
@@ -253,7 +278,7 @@ export default function Products() {
       dirty.has(p.id) && <Button size="sm" tone="dark" onClick={() => proposer(p)}>Proposer</Button>
     ) : (
       <div style={{ display: 'flex', gap: 'var(--sp-2)', justifyContent: 'flex-end' }}>
-        <Button size="sm" tone="dark" onClick={() => save(p)}>OK</Button>
+        <Button size="sm" tone="dark" onClick={() => saveOne(p)}>OK</Button>
         <Button size="sm" tone="danger" onClick={() => del(p.id)}>✕</Button>
       </div>
     ) },
