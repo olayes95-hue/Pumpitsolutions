@@ -125,6 +125,7 @@ export default function Submit() {
   const [gazRetours, setGazRetours] = useState({})
   const [lubTheorique, setLubTheorique] = useState({})   // {nom: stock_theorique} — v_stock_theorique, pour l'écart en direct
   const [veilleBonCumul, setVeilleBonCumul] = useState(null)   // dernier total_bon_cumul déclaré avant `date` — voir le useEffect de préremplissage plus bas
+  const [bonsOrdresDepuisVeille, setBonsOrdresDepuisVeille] = useState(0)   // commandes payées en bons lancées depuis cette dernière déclaration — à déduire de la proposition (bug réel trouvé : sinon elles "disparaissent" du calcul dès le lendemain, voir v_latest_stock.bons_restant)
   // Gaz en dépôt-vente (promo, migration_v149) : même mécanique que lubrifiant (produits
   // dynamiques, catégorie 'gaz_promo', stock déclaré en jsonb) — stock séparé du gaz normal.
   const [gazPromoTypes, setGazPromoTypes] = useState([])
@@ -245,9 +246,23 @@ export default function Submit() {
   // "Total des bons en cours" : voir le useEffect plus bas (veilleBonCumul + ventes à bon du jour).
   useEffect(() => {
     if (!stationId) return
-    supabase.from('daily_reports').select('total_bon_cumul').eq('station_id', stationId).lt('report_date', date)
+    supabase.from('daily_reports').select('report_date, total_bon_cumul').eq('station_id', stationId).lt('report_date', date)
       .not('total_bon_cumul', 'is', null).order('report_date', { ascending: false }).limit(1).maybeSingle()
-      .then(({ data }) => setVeilleBonCumul(data?.total_bon_cumul ?? null))
+      .then(({ data }) => {
+        setVeilleBonCumul(data?.total_bon_cumul ?? null)
+        // Même filtre que v_latest_stock.bons_restant (date_lancement >= cette dernière
+        // déclaration, hors annulées) — sans ça la commande "disparaîtrait" du calcul dès que
+        // la proposition ci-dessous (veille + ventes du jour) est acceptée telle quelle.
+        if (!data?.report_date) { setBonsOrdresDepuisVeille(0); return }
+        supabase.from('fuel_orders').select('categorie, mode_paiement, bons_base, montant_paiement')
+          .eq('station_id', stationId).not('date_lancement', 'is', null).neq('statut', 'annulee')
+          .gte('date_lancement', data.report_date).lte('date_lancement', date)
+          .then(({ data: ords }) => setBonsOrdresDepuisVeille((ords || []).reduce((s, o) => {
+            if (o.categorie === 'carburant') return s + N(o.bons_base)
+            if ((o.categorie === 'gaz' || o.categorie === 'lubrifiant') && o.mode_paiement === 'bons') return s + N(o.montant_paiement)
+            return s
+          }, 0)))
+      })
   }, [stationId, date])
   useEffect(() => { if (stationId) load(date) }, [date, stationId])
 
@@ -688,11 +703,15 @@ export default function Submit() {
     if (essCompteur != null && f.ess_litres === '') set('ess_litres', String(essCompteur))
     if (gasCompteur != null && f.gas_litres === '') set('gas_litres', String(gasCompteur))
   }, [essCompteur, gasCompteur])
-  // Préremplit "Total des bons en cours" avec veille + ventes à bon déclarées aujourd'hui —
-  // suit la saisie d'ess_bon/gas_bon tant que le champ reste vide (comme ess_litres/essCompteur
-  // ci-dessus), jamais après : dès que le gérant y tape quoi que ce soit, cet effet s'arrête
-  // définitivement pour cette saisie (f.total_bon_cumul n'est plus '').
-  const bonCumulSuggere = veilleBonCumul != null ? N(veilleBonCumul) + N(f.ess_bon) + N(f.gas_bon) : null
+  // Préremplit "Total des bons en cours" avec veille + ventes à bon déclarées aujourd'hui, moins
+  // les commandes payées en bons lancées depuis — suit la saisie d'ess_bon/gas_bon tant que le
+  // champ reste vide (comme ess_litres/essCompteur ci-dessus), jamais après : dès que le gérant y
+  // tape quoi que ce soit, cet effet s'arrête définitivement pour cette saisie (f.total_bon_cumul
+  // n'est plus ''). Bug réel corrigé ici : sans la déduction des commandes, une commande payée en
+  // bons "disparaissait" du calcul dès que cette proposition était acceptée telle quelle (voir
+  // v_latest_stock.bons_restant, qui ne regarde que les commandes lancées depuis CETTE
+  // déclaration-ci — donc doit déjà être nette de celles-là).
+  const bonCumulSuggere = veilleBonCumul != null ? N(veilleBonCumul) + N(f.ess_bon) + N(f.gas_bon) - bonsOrdresDepuisVeille : null
   useEffect(() => {
     if (bonCumulSuggere != null && f.total_bon_cumul === '') set('total_bon_cumul', formatThousands(String(bonCumulSuggere)))
   }, [bonCumulSuggere])
@@ -1557,7 +1576,7 @@ export default function Submit() {
               {Math.abs(lubEspeceCalc - N(f.lubrifiant_espece)) > 1 ? ` (écart ${Math.round(N(f.lubrifiant_espece) - lubEspeceCalc).toLocaleString('fr-FR')} F)` : ' ✓'}
             </p>
           )}
-          <Field label="Total des bons en cours (cumul)" hint="Proposé : veille + ventes à bon du jour — à corriger si le chiffre réel diffère." style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...numProps('total_bon_cumul')} /></Field>
+          <Field label="Total des bons en cours (cumul)" hint="Proposé : veille + ventes à bon du jour − commandes payées en bons lancées depuis — à corriger si le chiffre réel diffère." style={{ marginTop: 'var(--sp-3)' }}><Input type="text" inputMode="decimal" numeric {...numProps('total_bon_cumul')} /></Field>
         </Panel>}
 
         <Panel sectionRef={apresmidiMetersRef}>
