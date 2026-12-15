@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
+import { useStation } from '../lib/station.jsx'
 import { fcfa } from '../lib/format'
 import { Panel, PanelEmpty } from '../ds/pumpit/components/core/Panel.jsx'
 import { Select } from '../ds/pumpit/components/forms/Select.jsx'
@@ -11,15 +12,20 @@ const CHAMP_LABEL = { prix_achat: "Prix d'achat", prix_vente: 'Prix de vente', c
 const frDateTime = (iso) => new Date(iso).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })
 
 export default function PriceHistory() {
+  const { stationId } = useStation()
   const [rows, setRows] = useState([])
   const [produitFilter, setProduitFilter] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(25)
 
+  // La station est déjà choisie en haut de l'appli (sélecteur global) — pas besoin d'une
+  // colonne Station ici, juste de ne montrer que ce qui la concerne (ses propres changements
+  // de prix + ceux de la ligne partagée, jamais ceux d'une autre station).
   useEffect(() => {
-    supabase.from('v_price_history').select('*').order('changed_at', { ascending: false }).limit(500)
+    if (!stationId) return
+    supabase.from('v_price_history').select('*').or(`station_id.eq.${stationId},station_id.is.null`).order('changed_at', { ascending: false }).limit(500)
       .then(({ data }) => setRows(data || []))
-  }, [])
+  }, [stationId])
   useEffect(() => { setPage(1) }, [produitFilter])
 
   const produits = [...new Set(rows.map(r => r.produit))].sort()
@@ -29,7 +35,6 @@ export default function PriceHistory() {
     { key: 'changed_at', header: 'Date', render: r => frDateTime(r.changed_at) },
     { key: 'produit', header: 'Produit' },
     { key: 'categorie', header: 'Catégorie' },
-    { key: 'station_nom', header: 'Station', render: r => r.station_nom || <span style={{ color: 'var(--text-muted)' }}>Toutes (partagé)</span> },
     { key: 'champ', header: 'Champ', render: r => CHAMP_LABEL[r.champ] || r.champ },
     { key: 'ancienne_valeur', header: 'Ancien prix', align: 'right', render: r => r.ancienne_valeur != null ? fcfa(r.ancienne_valeur) : '—' },
     { key: 'nouvelle_valeur', header: 'Nouveau prix', align: 'right', render: r => r.nouvelle_valeur != null ? fcfa(r.nouvelle_valeur) : '—' },
