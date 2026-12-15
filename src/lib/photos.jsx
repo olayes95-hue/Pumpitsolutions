@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { supabase, BORDEREAUX_BUCKET } from './supabase'
 import { EvidenceThumb } from '../ds/pumpit/components/evidence/EvidenceThumb.jsx'
+import { usePhotoViewer } from './photoViewer.jsx'
 
 // Photos du bucket privé `bordereaux` : aucun lien public. Chaque affichage passe par un
 // lien signé, valable une heure, que Supabase ne délivre que si le compte a le droit de
@@ -50,25 +51,28 @@ export function useSignedUrl(path) {
   return url
 }
 
-// Lien « Voir la photo ». Le lien signé est préparé à l'affichage : le clic ouvre un vrai
-// lien (pas de window.open après attente, que les navigateurs mobiles bloquent).
+// Lien « Voir la photo » — ouvre la visionneuse intégrée (lib/photoViewer.jsx) plutôt qu'un
+// nouvel onglet/fenêtre (demande explicite de l'utilisateur).
 export function PhotoLink({ path, children = 'Photo', style }) {
   const url = useSignedUrl(path)
+  const openPhoto = usePhotoViewer()
   if (!path) return null
   if (!url) return <span style={{ color: 'var(--text-disabled)', ...style }}>{children}</span>
-  return <a href={url} target="_blank" rel="noreferrer" style={style}>{children}</a>
+  return <a href={url} onClick={e => { e.preventDefault(); openPhoto(url, typeof children === 'string' ? children : undefined) }} style={{ cursor: 'pointer', ...style }}>{children}</a>
 }
 
-// Image cliquable (ouvre la photo en grand).
+// Image cliquable (ouvre la photo en grand dans la visionneuse intégrée).
 export function PhotoImage({ path, alt = '', size = 96, style }) {
   const url = useSignedUrl(path)
+  const openPhoto = usePhotoViewer()
   const box = { width: size, height: size, borderRadius: 'var(--radius-2)', background: 'var(--gris-fond)', display: 'block', objectFit: 'cover', ...style }
   if (!url) return <span aria-hidden="true" style={box} />
-  return <a href={url} target="_blank" rel="noreferrer" style={{ display: 'inline-block' }}><img src={url} alt={alt} style={box} /></a>
+  return <img src={url} alt={alt} onClick={() => openPhoto(url, alt)} style={{ ...box, cursor: 'pointer' }} />
 }
 
 // Vignette du design system branchée sur un chemin de photo.
 export function PhotoThumb({ path, ...rest }) {
   const url = useSignedUrl(path)
-  return <EvidenceThumb src={url || undefined} onClick={url ? () => window.open(url, '_blank', 'noopener') : undefined} {...rest} />
+  const openPhoto = usePhotoViewer()
+  return <EvidenceThumb src={url || undefined} onClick={url ? () => openPhoto(url) : undefined} {...rest} />
 }
