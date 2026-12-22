@@ -81,8 +81,11 @@ export default function History() {
       // "Jours avec écart" doit dire la même chose que l'écran Alertes, pas recalculer à sa façon
       // (régression trouvée : v_pole_recon_jour seul ignore la consolidation mensuelle du manque
       // à verser — un jour pouvait rester marqué "écart" ici alors que l'alerte correspondante a
-      // disparu de v_alerts, ou l'inverse). v_alerts fait foi.
-      supabase.from('v_alerts').select('report_date').eq('station_id', stationId).eq('type', 'VERSEMENT_INCOMPLET').gte('report_date', CUTOFF),
+      // disparu de v_alerts, ou l'inverse). v_alerts fait foi — v_alerts_versement ici (sous-vue
+      // de v_alerts, migration_v236) : seul VERSEMENT_INCOMPLET nous intéresse, interroger la
+      // vue complète (21 branches) coûtait 250-570 ms rien qu'en planification pour n'en lire
+      // qu'une ; cette sous-vue ne porte que les 2 branches liées au versement (~19 ms).
+      supabase.from('v_alerts_versement').select('report_date').eq('station_id', stationId).eq('type', 'VERSEMENT_INCOMPLET').gte('report_date', CUTOFF),
     ])
     setRows(m.data || [])
     const cmap = {}; for (const c of (cr.data || [])) { (cmap[c.report_date] = cmap[c.report_date] || {})[c.pole_groupe] = c }
