@@ -428,7 +428,11 @@ export default function Stock() {
   function startInventaire() {
     setInventaireCat(isVendeuse ? 'superette' : catTab)
     setInventaireSearch(''); setInventaireValues({}); setInventaireNouveau(null); setCompleterDrafts({}); setCaisseOpen(false); setErr(''); setInventaireOpen(true)
+    setInventaireSansPrixSeuls(false)
   }
+  // Demande explicite : repérer "en un clin d'œil" les produits sans prix d'achat — filtre
+  // rapide + compteur, plutôt que de devoir les retrouver un par un dans la grille.
+  const [inventaireSansPrixSeuls, setInventaireSansPrixSeuls] = useState(false)
   async function enregistrerInventaire() {
     const entries = Object.entries(inventaireValues).filter(([, v]) => v !== '' && v != null)
     if (!entries.length) { setErr('Comptez au moins un article avant d\'enregistrer.'); return }
@@ -851,9 +855,10 @@ export default function Stock() {
           )
         })() : inventaireOpen ? (() => {
           const catProducts = products.filter(p => p.categorie === inventaireCat)
-          const filtered = inventaireSearch.trim()
-            ? catProducts.filter(p => p.nom.toLowerCase().includes(inventaireSearch.trim().toLowerCase()))
-            : catProducts
+          const nbSansPrixAchat = catProducts.filter(p => p.prix_achat == null).length
+          const filtered = catProducts
+            .filter(p => !inventaireSearch.trim() || p.nom.toLowerCase().includes(inventaireSearch.trim().toLowerCase()))
+            .filter(p => !inventaireSansPrixSeuls || p.prix_achat == null)
           const nbSaisis = Object.values(inventaireValues).filter(v => v !== '' && v != null).length
           const avecConditionnement = inventaireCat === 'superette' || inventaireCat === 'lubrifiant'
           if (inventaireNouveau) {
@@ -903,6 +908,11 @@ export default function Stock() {
                   <Input value={inventaireSearch} onChange={e => setInventaireSearch(e.target.value)} placeholder="ex : savon, huile…" />
                 </Field>
                 <Tag>{nbSaisis} / {catProducts.length} saisis</Tag>
+                {inventaireCat === 'superette' && nbSansPrixAchat > 0 && (
+                  <Button size="sm" tone={inventaireSansPrixSeuls ? 'dark' : 'danger'} onClick={() => setInventaireSansPrixSeuls(s => !s)}>
+                    {inventaireSansPrixSeuls ? 'Voir tout' : `${nbSansPrixAchat} sans prix d'achat`}
+                  </Button>
+                )}
                 <Button size="sm" onClick={() => ouvrirCreationProduit(inventaireSearch.trim())}>+ Créer un article</Button>
               </div>
               {inventaireCat === 'superette' ? (
@@ -920,7 +930,7 @@ export default function Stock() {
                         <Input size="sm" numeric value={draftDe(p).conditionnement_qte} onChange={e => setDraftChamp(p, 'conditionnement_qte', e.target.value)} placeholder="qté" style={{ width: 55 }} />
                       </div>
                     ) },
-                    { key: 'prix_achat', header: 'Prix achat', align: 'right', render: p => p.prix_achat != null ? fcfa(p.prix_achat) : <Input size="sm" numeric value={draftDe(p).prix_achat} onChange={e => setDraftChamp(p, 'prix_achat', e.target.value)} style={{ width: 90 }} /> },
+                    { key: 'prix_achat', header: 'Prix achat', align: 'right', render: p => p.prix_achat != null ? fcfa(p.prix_achat) : <Input size="sm" numeric value={draftDe(p).prix_achat} onChange={e => setDraftChamp(p, 'prix_achat', e.target.value)} placeholder="manquant" style={{ width: 90, borderColor: 'var(--state-alarm)', background: 'var(--rouge-fond)' }} /> },
                     { key: 'prix_vente', header: 'Prix vente', align: 'right', render: p => p.prix_vente != null ? fcfa(p.prix_vente) : <Input size="sm" numeric value={draftDe(p).prix_vente} onChange={e => setDraftChamp(p, 'prix_vente', e.target.value)} style={{ width: 90 }} /> },
                     { key: 'seuil', header: 'Seuil', align: 'right', render: p => N(p.seuil) ? N(p.seuil) : <Input size="sm" numeric value={draftDe(p).seuil} onChange={e => setDraftChamp(p, 'seuil', e.target.value)} style={{ width: 70 }} /> },
                     { key: 'theorique', header: 'Théorique', align: 'right', render: p => `${theoriqueDe('superette', p.nom).toLocaleString('fr-FR')} ${p.unite || ''}` },
