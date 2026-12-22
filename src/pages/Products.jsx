@@ -494,7 +494,11 @@ export default function Products() {
           {peutEditerDirect && dirty.size > 0 && <Button size="sm" tone="dark" disabled={saving} onClick={saveAll}>{saving ? 'Enregistrement…' : `Enregistrer tout (${dirty.size})`}</Button>}
         </div>
         {shown.length
-          ? <DataTable columns={columns} rows={shown} />
+          // Le catalogue a gagné des colonnes (prix de gros, fournisseurs) et déborde en
+          // largeur — bornage explicite en défilement horizontal/vertical (même traitement que
+          // la grille d'inventaire de Stock.jsx) plutôt que de compter sur le DataTable seul à
+          // s'adapter à un parent dont la largeur n'est pas toujours bornée.
+          ? <div style={{ maxWidth: '100%', maxHeight: 640, overflow: 'auto', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)' }}><DataTable columns={columns} rows={shown} /></div>
           : <PanelEmpty icon="book-open" label={search ? 'Aucun produit ne correspond à la recherche.' : 'Aucun produit.'} />}
         {shownAll.length > pageSize && (
           <Pagination page={page} pageCount={pageCount} total={shownAll.length} pageSize={pageSize}
