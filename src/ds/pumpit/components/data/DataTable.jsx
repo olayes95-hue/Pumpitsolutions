@@ -2,7 +2,7 @@ import React from 'react';
 import {Icon} from '../core/Icon.jsx';
 import {Checkbox} from '../forms/Checkbox.jsx';
 export function DataTable({columns=[],rows=[],dense,selectedId,onRowClick,zebra=true,footer,
-  sortKey,sortDir='asc',onSort,selectable,selectedIds=[],onSelectionChange,rowStatus}){
+  sortKey,sortDir='asc',onSort,selectable,selectedIds=[],onSelectionChange,rowStatus,minWidth}){
   const h=dense?'var(--row-h-dense)':'var(--row-h)';
   const ids=rows.map(r=>r.id);
   const allOn=selectable&&ids.length>0&&ids.every(i=>selectedIds.includes(i));
@@ -11,7 +11,7 @@ export function DataTable({columns=[],rows=[],dense,selectedId,onRowClick,zebra=
   const th={position:'sticky',top:0,zIndex:1,height:40,background:'var(--brume)',
     font:'600 13px/1.2 var(--font-ui)',color:'var(--text-muted)',whiteSpace:'nowrap'};
   return <div style={{width:'100%',overflow:'auto',WebkitOverflowScrolling:'touch'}}>
-    <table style={{width:'100%',borderCollapse:'collapse',font:'400 14px/1.3 var(--font-ui)'}}>
+    <table style={{width:'100%',...(minWidth?{minWidth}:{}),borderCollapse:'collapse',font:'400 14px/1.3 var(--font-ui)'}}>
       <thead><tr>
         {selectable&&<th style={{...th,width:40,padding:'0 0 0 var(--sp-5)'}}>
           <Checkbox checked={allOn} indeterminate={someOn} onChange={()=>onSelectionChange&&onSelectionChange(allOn?[]:ids)}/></th>}

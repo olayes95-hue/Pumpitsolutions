@@ -346,32 +346,37 @@ export default function Products() {
   }
   const texte = (v) => <span style={{ font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{v}</span>
   const lectureSeule = peutProposer || peutVoirSeul
+  // Largeurs explicites sur chaque colonne — demande explicite : "maximum 6 champs affichés
+  // sinon on scroll". Le nombre de colonnes a grossi (prix de gros, fournisseurs...) ; sans
+  // largeur fixée, le tableau comprimait tout pour tenir à l'écran, illisible. Chaque colonne
+  // garde une largeur confortable, le défilement horizontal du conteneur (ci-dessous) prend le
+  // relais au-delà de ce qui tient à l'écran plutôt que de rétrécir les colonnes.
   const columns = [
-    { key: 'nom', header: 'Nom', width: 280, render: p => lectureSeule ? texte(p.nom) : <Input size="sm" value={p.nom || ''} onChange={e => up(p.id, 'nom', e.target.value)} style={{ width: '100%' }} /> },
-    { key: 'unite', header: 'Unité', render: p => lectureSeule ? texte(p.unite) : <Select size="sm" value={p.unite || 'unité'} onChange={e => up(p.id, 'unite', e.target.value)} options={UNITE_OPTIONS} style={{ width: '100%' }} /> },
+    { key: 'nom', header: 'Nom', width: 220, render: p => lectureSeule ? texte(p.nom) : <Input size="sm" value={p.nom || ''} onChange={e => up(p.id, 'nom', e.target.value)} style={{ width: '100%' }} /> },
+    { key: 'unite', header: 'Unité', width: 130, render: p => lectureSeule ? texte(p.unite) : <Select size="sm" value={p.unite || 'unité'} onChange={e => up(p.id, 'unite', e.target.value)} options={UNITE_OPTIONS} style={{ width: '100%' }} /> },
     ...(cat === 'lubrifiant' || cat === 'superette' ? [
-      { key: 'conditionnement_nom', header: 'Conditionnement', render: p => lectureSeule ? texte(p.conditionnement_nom || '—') : <Input size="sm" value={p.conditionnement_nom || ''} onChange={e => up(p.id, 'conditionnement_nom', e.target.value)} placeholder="ex : carton" style={{ width: 100 }} /> },
-      { key: 'conditionnement_qte', header: 'Qté/condit.', align: 'right', render: p => lectureSeule ? texte(p.conditionnement_qte ?? '—') : <Input size="sm" numeric value={p.conditionnement_qte ?? ''} onChange={e => up(p.id, 'conditionnement_qte', e.target.value)} placeholder="ex : 12" style={{ width: 70 }} /> },
-      { key: 'prix_achat_gros', header: 'Prix du gros', align: 'right', render: p => lectureSeule ? texte(p.prix_achat_gros ?? '—') : <Input size="sm" numeric value={p.prix_achat_gros ?? ''} onChange={e => up(p.id, 'prix_achat_gros', e.target.value)} placeholder="carton" style={{ width: 90 }} /> },
+      { key: 'conditionnement_nom', header: 'Conditionnement', width: 170, render: p => lectureSeule ? texte(p.conditionnement_nom || '—') : <Input size="sm" value={p.conditionnement_nom || ''} onChange={e => up(p.id, 'conditionnement_nom', e.target.value)} placeholder="ex : carton" style={{ width: 100 }} /> },
+      { key: 'conditionnement_qte', header: 'Qté/condit.', align: 'right', width: 130, render: p => lectureSeule ? texte(p.conditionnement_qte ?? '—') : <Input size="sm" numeric value={p.conditionnement_qte ?? ''} onChange={e => up(p.id, 'conditionnement_qte', e.target.value)} placeholder="ex : 12" style={{ width: 70 }} /> },
+      { key: 'prix_achat_gros', header: 'Prix du gros', align: 'right', width: 150, render: p => lectureSeule ? texte(p.prix_achat_gros ?? '—') : <Input size="sm" numeric value={p.prix_achat_gros ?? ''} onChange={e => up(p.id, 'prix_achat_gros', e.target.value)} placeholder="carton" style={{ width: 90 }} /> },
     ] : []),
-    { key: 'prix_achat', header: 'Prix achat (unité)', align: 'right', render: p => champPrix(p, 'prix_achat') },
-    { key: 'prix_vente', header: 'Prix vente', align: 'right', render: p => champPrix(p, 'prix_vente') },
+    { key: 'prix_achat', header: 'Prix achat (unité)', align: 'right', width: 160, render: p => champPrix(p, 'prix_achat') },
+    { key: 'prix_vente', header: 'Prix vente', align: 'right', width: 150, render: p => champPrix(p, 'prix_vente') },
     ...(cat === 'superette' ? [
-      { key: 'prix_vente_gros', header: 'Prix vente (gros)', align: 'right', render: p => champPrix(p, 'prix_vente_gros', '—') },
+      { key: 'prix_vente_gros', header: 'Prix vente (gros)', align: 'right', width: 170, render: p => champPrix(p, 'prix_vente_gros', '—') },
     ] : []),
     ...(cat === 'gaz' ? [
-      { key: 'consigne_prix_achat', header: 'Consigne (achat)', align: 'right', render: p => champPrix(p, 'consigne_prix_achat', '—') },
-      { key: 'consigne_prix', header: 'Consigne (vente)', align: 'right', render: p => champPrix(p, 'consigne_prix', '—') },
+      { key: 'consigne_prix_achat', header: 'Consigne (achat)', align: 'right', width: 170, render: p => champPrix(p, 'consigne_prix_achat', '—') },
+      { key: 'consigne_prix', header: 'Consigne (vente)', align: 'right', width: 170, render: p => champPrix(p, 'consigne_prix', '—') },
     ] : []),
-    { key: 'seuil', header: 'Seuil', align: 'right', render: p => lectureSeule ? texte(p.seuil ?? 0) : <Input size="sm" numeric value={p.seuil ?? ''} onChange={e => up(p.id, 'seuil', e.target.value)} style={{ width: 70 }} /> },
-    { key: 'actif', header: 'Actif', render: p => lectureSeule ? texte(p.actif ? 'Oui' : 'Non') : <Checkbox checked={!!p.actif} onChange={v => up(p.id, 'actif', v)} /> },
+    { key: 'seuil', header: 'Seuil', align: 'right', width: 110, render: p => lectureSeule ? texte(p.seuil ?? 0) : <Input size="sm" numeric value={p.seuil ?? ''} onChange={e => up(p.id, 'seuil', e.target.value)} style={{ width: 70 }} /> },
+    { key: 'actif', header: 'Actif', width: 100, render: p => lectureSeule ? texte(p.actif ? 'Oui' : 'Non') : <Checkbox checked={!!p.actif} onChange={v => up(p.id, 'actif', v)} /> },
     ...(cat === 'superette' ? [
-      { key: 'fournisseurs', header: 'Fournisseurs', render: p => {
+      { key: 'fournisseurs', header: 'Fournisseurs', width: 150, render: p => {
         const n = supplierPrices.filter(sp => sp.categorie === p.categorie && sp.nom === p.nom).length
         return <Button size="sm" onClick={() => ouvrirFournisseurs(p)}>{n ? `${n} prix` : 'Ajouter'}</Button>
       } },
     ] : []),
-    { key: 'actions', header: '', align: 'right', render: p => peutVoirSeul ? null : peutProposer ? (
+    { key: 'actions', header: '', align: 'right', width: 150, render: p => peutVoirSeul ? null : peutProposer ? (
       dirty.has(p.id) && <Button size="sm" tone="dark" onClick={() => proposer(p)}>Proposer</Button>
     ) : (
       <div style={{ display: 'flex', gap: 'var(--sp-2)', justifyContent: 'flex-end' }}>
@@ -494,11 +499,14 @@ export default function Products() {
           {peutEditerDirect && dirty.size > 0 && <Button size="sm" tone="dark" disabled={saving} onClick={saveAll}>{saving ? 'Enregistrement…' : `Enregistrer tout (${dirty.size})`}</Button>}
         </div>
         {shown.length
-          // Le catalogue a gagné des colonnes (prix de gros, fournisseurs) et déborde en
-          // largeur — bornage explicite en défilement horizontal/vertical (même traitement que
-          // la grille d'inventaire de Stock.jsx) plutôt que de compter sur le DataTable seul à
-          // s'adapter à un parent dont la largeur n'est pas toujours bornée.
-          ? <div style={{ maxWidth: '100%', maxHeight: 640, overflow: 'auto', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)' }}><DataTable columns={columns} rows={shown} /></div>
+          // Le catalogue a gagné des colonnes (prix de gros, fournisseurs) — demande explicite :
+          // "maximum 6 champs affichés sinon on scroll". Chaque colonne a désormais une largeur
+          // fixée (ci-dessus) ; minWidth force le tableau à sa taille naturelle (somme des
+          // colonnes) au lieu de se comprimer pour tenir dans l'écran, pour que ce soit bien le
+          // conteneur qui défile horizontalement au-delà de ce qui tient à l'écran.
+          ? <div style={{ maxWidth: '100%', maxHeight: 640, overflow: 'auto', border: '1px solid var(--border-hairline)', borderRadius: 'var(--radius-1)' }}>
+              <DataTable columns={columns} rows={shown} minWidth={columns.reduce((s, c) => s + (c.width || 120), 0)} />
+            </div>
           : <PanelEmpty icon="book-open" label={search ? 'Aucun produit ne correspond à la recherche.' : 'Aucun produit.'} />}
         {shownAll.length > pageSize && (
           <Pagination page={page} pageCount={pageCount} total={shownAll.length} pageSize={pageSize}
