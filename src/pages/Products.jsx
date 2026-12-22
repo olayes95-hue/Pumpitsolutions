@@ -75,6 +75,36 @@ export default function Products() {
   const [mesDemandes, setMesDemandes] = useState([])
   const [pendingSel, setPendingSel] = useState(() => new Set())
   const [pendingBusy, setPendingBusy] = useState(false)
+  // Prix d'achat par fournisseur (liste de référence, demande explicite : "les prix sont
+  // associés à des fournisseurs, je peux avoir différents prix") — indépendant de prix_achat
+  // (le coût retenu pour la valorisation du stock) : juste une liste à consulter avant de
+  // commander, par (categorie, nom, fournisseur), jamais spécifique à une station.
+  const [suppliers, setSuppliers] = useState([])
+  const [supplierPrices, setSupplierPrices] = useState([])
+  const [fournisseurFor, setFournisseurFor] = useState(null)   // null | {categorie, nom}
+  const [fournisseurDraft, setFournisseurDraft] = useState({ supplier_id: '', prix_achat: '' })
+  const [fournisseurBusy, setFournisseurBusy] = useState(false)
+  async function loadFournisseurs() {
+    const [s, sp] = await Promise.all([
+      supabase.from('suppliers').select('*').order('nom'),
+      supabase.from('product_supplier_prices').select('*, suppliers(nom)'),
+    ])
+    setSuppliers(s.data || []); setSupplierPrices(sp.data || [])
+  }
+  function ouvrirFournisseurs(p) { setFournisseurFor({ categorie: p.categorie, nom: p.nom }); setFournisseurDraft({ supplier_id: '', prix_achat: '' }); setErr('') }
+  async function ajouterPrixFournisseur() {
+    if (!fournisseurFor || !fournisseurDraft.supplier_id || !numFR(fournisseurDraft.prix_achat)) return
+    setFournisseurBusy(true); setErr('')
+    const { error } = await supabase.from('product_supplier_prices').upsert({
+      categorie: fournisseurFor.categorie, nom: fournisseurFor.nom,
+      supplier_id: Number(fournisseurDraft.supplier_id), prix_achat: numFR(fournisseurDraft.prix_achat),
+      updated_by: session.user.id,
+    }, { onConflict: 'organisation_id,categorie,nom,supplier_id' })
+    setFournisseurBusy(false)
+    if (error) { setErr(error.message); return }
+    setFournisseurDraft({ supplier_id: '', prix_achat: '' }); loadFournisseurs()
+  }
+  async function supprimerPrixFournisseur(id) { await supabase.from('product_supplier_prices').delete().eq('id', id); loadFournisseurs() }
 
   async function load() {
     // Catalogue effectif de LA STATION ACTIVE (station picker global) : la ligne propre à la
@@ -93,6 +123,7 @@ export default function Products() {
   }
   useEffect(() => { load() }, [stationId])
   useEffect(() => { loadMesDemandes() }, [peutProposer, session?.user?.id])
+  useEffect(() => { loadFournisseurs() }, [])
   useEffect(() => { supabase.from('settings').select('*').maybeSingle().then(({ data }) => setSettings(data || {})) }, [])
   // Marge = prix de vente − prix d'achat : ce n'est pas une donnée saisie indépendamment,
   // juste l'écart entre deux prix déjà renseignés ci-dessus — jamais modifiable à la main.
@@ -143,6 +174,7 @@ export default function Products() {
     seuil: numFR(p.seuil) ?? 0, actif: p.actif, ordre: numFR(p.ordre),
     unite_stock: p.unite_stock || null, conditionnement_nom: p.conditionnement_nom || null,
     conditionnement_qte: numFR(p.conditionnement_qte), prix_achat_gros: numFR(p.prix_achat_gros),
+    prix_vente_gros: numFR(p.prix_vente_gros),
     consigne_prix: numFR(p.consigne_prix), consigne_prix_achat: numFR(p.consigne_prix_achat) })
   // nom/categorie restent une identité de catalogue, jamais station-spécifique (renommer ne
   // doit pas "forker" le produit) — mise à jour directe sur la ligne visible si elles changent.
@@ -161,6 +193,7 @@ export default function Products() {
       p_unite_stock: p.unite_stock || null, p_conditionnement_nom: p.conditionnement_nom || null,
       p_conditionnement_qte: numFR(p.conditionnement_qte), p_prix_achat_gros: numFR(p.prix_achat_gros),
       p_prix_achat: numFR(p.prix_achat), p_prix_vente: numFR(p.prix_vente),
+      p_prix_vente_gros: numFR(p.prix_vente_gros),
       p_consigne_prix: numFR(p.consigne_prix), p_consigne_prix_achat: numFR(p.consigne_prix_achat),
     })
     if (error) { setErr(error.message); return false }
@@ -268,12 +301,21 @@ export default function Products() {
     ] : []),
     { key: 'prix_achat', header: 'Prix achat (unité)', align: 'right', render: p => champPrix(p, 'prix_achat') },
     { key: 'prix_vente', header: 'Prix vente', align: 'right', render: p => champPrix(p, 'prix_vente') },
+    ...(cat === 'superette' ? [
+      { key: 'prix_vente_gros', header: 'Prix vente (gros)', align: 'right', render: p => champPrix(p, 'prix_vente_gros', '—') },
+    ] : []),
     ...(cat === 'gaz' ? [
       { key: 'consigne_prix_achat', header: 'Consigne (achat)', align: 'right', render: p => champPrix(p, 'consigne_prix_achat', '—') },
       { key: 'consigne_prix', header: 'Consigne (vente)', align: 'right', render: p => champPrix(p, 'consigne_prix', '—') },
     ] : []),
     { key: 'seuil', header: 'Seuil', align: 'right', render: p => lectureSeule ? texte(p.seuil ?? 0) : <Input size="sm" numeric value={p.seuil ?? ''} onChange={e => up(p.id, 'seuil', e.target.value)} style={{ width: 70 }} /> },
     { key: 'actif', header: 'Actif', render: p => lectureSeule ? texte(p.actif ? 'Oui' : 'Non') : <Checkbox checked={!!p.actif} onChange={v => up(p.id, 'actif', v)} /> },
+    ...(cat === 'superette' ? [
+      { key: 'fournisseurs', header: 'Fournisseurs', render: p => {
+        const n = supplierPrices.filter(sp => sp.categorie === p.categorie && sp.nom === p.nom).length
+        return <Button size="sm" onClick={() => ouvrirFournisseurs(p)}>{n ? `${n} prix` : 'Ajouter'}</Button>
+      } },
+    ] : []),
     { key: 'actions', header: '', align: 'right', render: p => peutVoirSeul ? null : peutProposer ? (
       dirty.has(p.id) && <Button size="sm" tone="dark" onClick={() => proposer(p)}>Proposer</Button>
     ) : (
@@ -396,6 +438,40 @@ export default function Products() {
             onPage={setPage} onPageSize={s => { setPageSize(s); setPage(1) }} />
         )}
       </Panel>
+
+      {fournisseurFor && (
+        <Panel title={`Fournisseurs — ${fournisseurFor.nom}`} actions={<Button size="sm" onClick={() => setFournisseurFor(null)}>Fermer</Button>}>
+          {(() => {
+            const rows = supplierPrices.filter(sp => sp.categorie === fournisseurFor.categorie && sp.nom === fournisseurFor.nom)
+            const dejaUtilises = new Set(rows.map(r => r.supplier_id))
+            const options = suppliers.filter(s => !dejaUtilises.has(s.id)).map(s => ({ value: String(s.id), label: s.nom }))
+            return (<>
+              {rows.length ? (
+                <DataTable columns={[
+                  { key: 'fournisseur', header: 'Fournisseur', render: r => r.suppliers?.nom || '—' },
+                  { key: 'prix_achat', header: 'Prix d\'achat', align: 'right', render: r => fcfa(r.prix_achat) },
+                  { key: 'actions', header: '', align: 'right', render: r => peutEditerDirect && <Button size="sm" tone="danger" onClick={() => supprimerPrixFournisseur(r.id)}>✕</Button> },
+                ]} rows={rows} />
+              ) : <PanelEmpty icon="truck" label="Aucun prix fournisseur renseigné pour ce produit." />}
+              {peutEditerDirect && (
+                <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap', alignItems: 'end', marginTop: 'var(--sp-4)' }}>
+                  <Field label="Fournisseur" style={{ flex: '1 1 200px' }}>
+                    {options.length
+                      ? <Select value={fournisseurDraft.supplier_id} onChange={e => setFournisseurDraft(d => ({ ...d, supplier_id: e.target.value }))} options={[{ value: '', label: '—' }, ...options]} style={{ width: '100%' }} />
+                      : <p style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>Tous les fournisseurs ont déjà un prix pour ce produit, ou aucun fournisseur créé (page Fournisseurs).</p>}
+                  </Field>
+                  <Field label="Prix d'achat" style={{ flex: '1 1 120px' }}>
+                    <Input numeric value={fournisseurDraft.prix_achat} onChange={e => setFournisseurDraft(d => ({ ...d, prix_achat: e.target.value }))} />
+                  </Field>
+                  <Button tone="primary" disabled={fournisseurBusy || !fournisseurDraft.supplier_id || !numFR(fournisseurDraft.prix_achat)} onClick={ajouterPrixFournisseur}>
+                    {fournisseurBusy ? 'Ajout…' : 'Ajouter'}
+                  </Button>
+                </div>
+              )}
+            </>)
+          })()}
+        </Panel>
+      )}
 
       {peutProposer && (
         <Panel title="Mes propositions de prix" meta={`${mesDemandes.length}`} flush>

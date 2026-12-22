@@ -177,11 +177,15 @@ export default function Stock() {
     setCaissePanier(panier => {
       const i = panier.findIndex(l => l.nom === p.nom)
       if (i >= 0) return panier.map((l, j) => j === i ? { ...l, qte: l.qte + 1 } : l)
-      return [...panier, { id: p.id, nom: p.nom, prix_vente: N(p.prix_vente), prix_achat: N(p.prix_achat), qte: 1 }]
+      return [...panier, { id: p.id, nom: p.nom, prix_vente: N(p.prix_vente), prix_vente_gros: N(p.prix_vente_gros), prix_achat: N(p.prix_achat), qte: 1, mode: 'detail' }]
     })
   }
   function majQtePanier(nom, qte) { setCaissePanier(panier => qte > 0 ? panier.map(l => l.nom === nom ? { ...l, qte } : l) : panier.filter(l => l.nom !== nom)) }
-  const caisseTotal = caissePanier.reduce((s, l) => s + l.prix_vente * l.qte, 0)
+  // Vente en gros : bascule manuelle par la vendeuse ligne par ligne (demande explicite — pas
+  // de seuil de quantité automatique), uniquement proposée si le produit a un prix de gros.
+  function toggleModePanier(nom) { setCaissePanier(panier => panier.map(l => l.nom === nom ? { ...l, mode: l.mode === 'gros' ? 'detail' : 'gros' } : l)) }
+  const prixEffectif = (l) => l.mode === 'gros' && l.prix_vente_gros > 0 ? l.prix_vente_gros : l.prix_vente
+  const caisseTotal = caissePanier.reduce((s, l) => s + prixEffectif(l) * l.qte, 0)
   const caisseMonnaie = caisseRecu !== '' ? N(caisseRecu) - caisseTotal : null
   const [caisseNouveau, setCaisseNouveau] = useState(null)   // null | {nom, prix_achat, prix_vente} — créer un produit absent du catalogue, directement depuis la caisse
   const [caisseNouveauBusy, setCaisseNouveauBusy] = useState(false)
@@ -289,7 +293,7 @@ export default function Stock() {
     // 'caisse' pour ne jamais être effacé par sa propre sauvegarde (migration_v228).
     const ventes = caissePanier.map(l => ({
       station_id: stationId, report_date: caisseDate, product_id: l.id || null, nom: l.nom,
-      quantite: l.qte, prix_vente: l.prix_vente, montant: l.prix_vente * l.qte,
+      quantite: l.qte, prix_vente: prixEffectif(l), montant: prixEffectif(l) * l.qte,
       created_by: session.user.id, origine: 'caisse',
     }))
     const { error: err2 } = await supabase.from('superette_sales').insert(ventes)
@@ -814,11 +818,18 @@ export default function Stock() {
                 <div style={{ flex: '1 1 260px', minWidth: 260, display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', padding: 'var(--sp-4)', background: 'var(--surface-raised)', borderRadius: 'var(--radius-1)' }}>
                   <div style={{ font: 'var(--fw-semibold) 14px/1.3 var(--font-ui)', color: 'var(--text-primary)' }}>Panier</div>
                   {caissePanier.length ? caissePanier.map(l => (
-                    <div key={l.nom} style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
-                      <span style={{ flex: '1 1 auto', font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{l.nom}</span>
-                      <Input size="sm" type="text" inputMode="numeric" numeric value={String(l.qte)} onChange={e => majQtePanier(l.nom, N(e.target.value))} style={{ width: 56 }} />
-                      <span style={{ font: '600 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', minWidth: 70, textAlign: 'right' }}>{fcfa(l.prix_vente * l.qte)}</span>
-                      <Button size="sm" tone="danger" onClick={() => majQtePanier(l.nom, 0)}>✕</Button>
+                    <div key={l.nom} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)' }}>
+                        <span style={{ flex: '1 1 auto', font: '400 14px/1.3 var(--font-ui)', color: 'var(--text-body)' }}>{l.nom}</span>
+                        <Input size="sm" type="text" inputMode="numeric" numeric value={String(l.qte)} onChange={e => majQtePanier(l.nom, N(e.target.value))} style={{ width: 56 }} />
+                        <span style={{ font: '600 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', minWidth: 70, textAlign: 'right' }}>{fcfa(prixEffectif(l) * l.qte)}</span>
+                        <Button size="sm" tone="danger" onClick={() => majQtePanier(l.nom, 0)}>✕</Button>
+                      </div>
+                      {l.prix_vente_gros > 0 && (
+                        <Button size="sm" tone={l.mode === 'gros' ? 'dark' : 'neutral'} onClick={() => toggleModePanier(l.nom)} style={{ alignSelf: 'flex-start' }}>
+                          {l.mode === 'gros' ? `Gros (${fcfa(l.prix_vente_gros)})` : `Détail (${fcfa(l.prix_vente)}) — passer en gros`}
+                        </Button>
+                      )}
                     </div>
                   )) : <p style={{ font: '400 13px/1.3 var(--font-ui)', color: 'var(--text-muted)', margin: 0 }}>Cliquez sur un produit à gauche pour l'ajouter.</p>}
                   <div style={{ borderTop: '1px solid var(--border-default)', paddingTop: 'var(--sp-3)', display: 'flex', justifyContent: 'space-between', font: 'var(--fw-bold) 18px/1.2 var(--font-display)', color: 'var(--text-primary)' }}>
