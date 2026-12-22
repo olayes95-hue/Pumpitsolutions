@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../lib/auth.jsx'
 import { useStation } from '../lib/station.jsx'
@@ -18,6 +18,8 @@ import { Pagination } from '../ds/pumpit/components/data/Pagination.jsx'
 import { Tabs } from '../ds/pumpit/components/navigation/Tabs.jsx'
 import PriceHistory from './PriceHistory.jsx'
 import { resolveProductsForStation, orStationOuPartage } from '../lib/products'
+import { exportRowsToCsv } from '../lib/csv'
+import { readCsvFile, parseCsv } from '../lib/bankImport'
 
 const CATS = ['gaz', 'lubrifiant', 'superette', 'autre']
 const UNITES = ['bouteille', 'bidon', 'carton', 'fût', 'unité', 'litre', 'valeur']
@@ -27,6 +29,21 @@ const CAT_OPTIONS = CATS.map(c => ({ value: c, label: c }))
 // un seul essence + un seul gasoil par station (table `settings`), jamais un catalogue.
 // « gaz_promo » (dépôt-vente, migration_v149) rejoint la liste seulement si l'offre l'inclut.
 const CAT_LABEL = { gaz_promo: 'Gaz promo' }
+
+// Export/import Excel (CSV) du catalogue — demande explicite : le tableau à l'écran devient
+// illisible avec autant de colonnes, remplir en masse (ex : les prix d'achat manquants) est
+// bien plus pratique dans un tableur. Mêmes colonnes dans les deux sens pour que le fichier
+// réexporté après modification se réimporte sans y retoucher. "Nom" sert de clé (jamais
+// modifiable à l'import — un nom changé crée une ligne "introuvable", pas un renommage).
+function colonnesCsv(cat) {
+  const base = [['Nom', 'nom'], ['Unité', 'unite']]
+  const condit = (cat === 'lubrifiant' || cat === 'superette') ? [['Conditionnement', 'conditionnement_nom'], ['Qté/condit.', 'conditionnement_qte'], ['Prix du gros (achat)', 'prix_achat_gros']] : []
+  const prix = [['Prix achat', 'prix_achat'], ['Prix vente', 'prix_vente']]
+  const gros = cat === 'superette' ? [['Prix vente (gros)', 'prix_vente_gros']] : []
+  const consigne = cat === 'gaz' ? [['Consigne (achat)', 'consigne_prix_achat'], ['Consigne (vente)', 'consigne_prix']] : []
+  const fin = [['Seuil', 'seuil'], ['Actif', 'actif']]
+  return [...base, ...condit, ...prix, ...gros, ...consigne, ...fin]
+}
 
 function FormSection({ title, children }) {
   return (
@@ -213,6 +230,44 @@ export default function Products() {
   }
   async function del(id) { await supabase.from('products').delete().eq('id', id); load() }
 
+  // Export/import CSV (Excel) du catalogue de la catégorie affichée — demande explicite de
+  // l'utilisateur, le tableau à l'écran devenant trop chargé pour remplir en masse.
+  const [importBusy, setImportBusy] = useState(false)
+  const importFileRef = useRef(null)
+  function exportCsv() {
+    const cols = colonnesCsv(cat)
+    const rows = list.filter(p => p.categorie === cat).map(p => ({ ...p, actif: p.actif ? 'Oui' : 'Non' }))
+    exportRowsToCsv(`produits_${cat}.csv`, cols, rows)
+  }
+  async function importCsv(file) {
+    setImportBusy(true); setErr(''); setMsg('')
+    const text = await readCsvFile(file)
+    const { headers, rows } = parseCsv(text)
+    const cols = colonnesCsv(cat)
+    const idx = cols.map(([header]) => headers.findIndex(h => h.trim().toLowerCase() === header.toLowerCase()))
+    const nomIdx = idx[0]
+    if (nomIdx < 0) { setImportBusy(false); setErr('Colonne "Nom" introuvable dans le fichier — a-t-il été exporté depuis cet écran ?'); return }
+    let ok = 0; const echecs = []
+    for (const row of rows) {
+      const nom = (row[nomIdx] || '').trim()
+      if (!nom) continue
+      const existant = list.find(p => p.categorie === cat && p.nom === nom)
+      if (!existant) { echecs.push(`${nom} (introuvable)`); continue }
+      const patch = { ...existant }
+      cols.forEach(([, key], i) => {
+        if (key === 'nom' || idx[i] < 0) return
+        const v = row[idx[i]]
+        patch[key] = key === 'actif' ? /^(oui|1|true|vrai)$/i.test((v || '').trim()) : v
+      })
+      if (!(await save(patch))) echecs.push(`${nom} (échec)`)
+      else ok++
+    }
+    setImportBusy(false)
+    if (echecs.length) setErr(`${ok} produit(s) mis à jour, ${echecs.length} échec(s) : ${echecs.join(', ')}`)
+    else flash(`${ok} produit(s) mis à jour depuis le fichier`)
+    load()
+  }
+
   // Mode "proposition" (chef de piste) : jamais d'écriture directe sur products — une ligne
   // par champ de prix réellement changé dans product_price_requests (migration_v139), que la
   // hiérarchie devra valider. prix_actuel vient de `original` (valeur au chargement), pas de
@@ -348,7 +403,15 @@ export default function Products() {
           <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
             {((peutEditerDirect || peutProposer || peutVoirSeul) ? DISPLAY_CATS : CATS).map(c => <Button key={c} size="sm" tone={cat === c ? 'dark' : 'neutral'} onClick={() => setCat(c)} style={{ textTransform: CAT_LABEL[c] ? 'none' : 'capitalize' }}>{CAT_LABEL[c] || c}</Button>)}
           </div>
-          {peutEditerDirect && <Button size="sm" tone="primary" onClick={() => setShowAddForm(s => !s)}>{showAddForm ? 'Annuler' : (cat === 'carburant' ? '+ Autre type de carburant' : '+ Nouveau produit')}</Button>}
+          <div style={{ display: 'flex', gap: 'var(--sp-3)', flexWrap: 'wrap' }}>
+            {cat !== 'carburant' && (peutEditerDirect || peutProposer || peutVoirSeul) && <Button size="sm" onClick={exportCsv}>Exporter (Excel)</Button>}
+            {cat !== 'carburant' && peutEditerDirect && (<>
+              <input ref={importFileRef} type="file" accept=".csv" style={{ display: 'none' }}
+                onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importCsv(f) }} />
+              <Button size="sm" disabled={importBusy} onClick={() => importFileRef.current?.click()}>{importBusy ? 'Import…' : 'Importer (Excel)'}</Button>
+            </>)}
+            {peutEditerDirect && <Button size="sm" tone="primary" onClick={() => setShowAddForm(s => !s)}>{showAddForm ? 'Annuler' : (cat === 'carburant' ? '+ Autre type de carburant' : '+ Nouveau produit')}</Button>}
+          </div>
         </div>
         {peutEditerDirect && showAddForm && (
           <form onSubmit={add} style={{ display: 'flex', gap: 'var(--sp-4)', flexWrap: 'wrap', alignItems: 'end', marginTop: 'var(--sp-4)', padding: 'var(--sp-4)', background: 'var(--brume)', borderRadius: 'var(--radius-1)' }}>
