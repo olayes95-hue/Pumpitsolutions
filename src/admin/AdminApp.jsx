@@ -84,7 +84,10 @@ export default function AdminApp() {
     <Viewport>
       <div className="pi-app">
         <aside className="pi-side" aria-label="Navigation du back-office">
-          <Logo variant="inverse" className="pi-side-logo" style={{ marginBottom: 'var(--sp-2)' }} />
+          {/* flex:0 0 auto : .pi-side-logo a reçu flex:1 pour la barre repliable de l'appli
+              principale (logo dans un conteneur en ligne avec le bouton replier) — ici, sans ce
+              conteneur, flex:1 étirait le logo en hauteur dans la barre latérale en colonne. */}
+          <Logo variant="inverse" className="pi-side-logo" style={{ marginBottom: 'var(--sp-2)', flex: '0 0 auto' }} />
           <div style={{ margin: '0 var(--sp-3) var(--sp-5)' }}><span className="pi-bo-tag">Back-office</span></div>
           <nav className="pi-side-scroll">
             {nav_.map(n => (
